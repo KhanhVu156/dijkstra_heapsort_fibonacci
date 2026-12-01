@@ -3,7 +3,7 @@
 
 #include <stdexcept>
 
-#include "dijkstra.h"
+#include "../src/dijkstra.h"  // Đảm bảo đường dẫn include chính xác tùy thuộc vào cấu trúc thư mục của bạn
 
 namespace py = pybind11;
 
@@ -16,6 +16,8 @@ CSRGraph build_csr(int n, const std::vector<std::tuple<int, int, int>>& edges) {
     for (const auto& edge : edges) {
         int u = std::get<0>(edge), v = std::get<1>(edge);
         if (std::get<2>(edge) < 0) throw std::invalid_argument("Trong so am!");
+        // Bỏ qua khuyên (self-loop) để tránh dư thừa bộ nhớ
+        if (u == v) continue;
         g.offset[u + 1]++;
         g.offset[v + 1]++;
     }
@@ -32,6 +34,8 @@ CSRGraph build_csr(int n, const std::vector<std::tuple<int, int, int>>& edges) {
 
     for (const auto& edge : edges) {
         int u = std::get<0>(edge), v = std::get<1>(edge), w = std::get<2>(edge);
+        // Đồng bộ với bước đếm bậc ở trên
+        if (u == v) continue;
         g.to[curr[u]] = v;
         g.weight[curr[u]++] = w;
         g.to[curr[v]] = u;
@@ -46,7 +50,9 @@ py::dict run_dijkstra_py(int n, int s, int t,
 
     std::vector<int> dist, parent;
     Counters ctr;
-    dijkstra_csr(n, s, adj, dist, parent, ctr);  // Gọi hàm siêu tốc
+
+    // Truyền thêm tham số t vào hàm để hỗ trợ thoát sớm
+    dijkstra_csr(n, s, t, adj, dist, parent, ctr);
 
     std::vector<int> path = truy_vet(s, t, dist, parent);
 
@@ -58,6 +64,6 @@ py::dict run_dijkstra_py(int n, int s, int t,
 }
 
 PYBIND11_MODULE(dijkstra_cpp, m) {
-    m.def("run", &run_dijkstra_py, "Chạy Dijkstra (CSR)", py::arg("n"),
+    m.def("run", &run_dijkstra_py, "Chay Dijkstra (CSR)", py::arg("n"),
           py::arg("s"), py::arg("t"), py::arg("edges"));
 }

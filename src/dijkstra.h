@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#include "advanced_heaps.h"  // Tích hợp các Heap mới
+
 const int INF = 1e9;
 
 /**
@@ -37,16 +39,13 @@ struct Counters {
 };
 
 // ===========================================================================
-// CẤU TRÚC MIN-HEAP TỰ CHẾ (KẾT HỢP TƯ DUY HEAPSORT VÀO ĐỒ THỊ)
-// Tư duy: Thay vì dùng std::priority_queue (khó can thiệp sâu), ta tự viết
-// Min-Heap 1-based để tối ưu bộ nhớ và kiểm soát các phép toán.
+// CẤU TRÚC MIN-HEAP TỰ CHẾ
 // ===========================================================================
 class MinHeap {
    private:
-    std::vector<std::pair<int, int>> heap;  // Lưu cặp {dist, node}
+    std::vector<std::pair<int, int>> heap;
     int heap_size;
 
-    // Tư duy: Vun đống từ trên xuống. Đảm bảo nút cha nhỏ hơn 2 nút con.
     void sift_down(int i) {
         int cha = i, con_trai = 2 * i, con_phai = 2 * i + 1, nho_nhat = cha;
         if (con_trai <= heap_size &&
@@ -61,7 +60,6 @@ class MinHeap {
         }
     }
 
-    // Tư duy: Vun đống từ dưới lên. Dùng khi chèn phần tử mới.
     void sift_up(int i) {
         while (i > 1 && heap[i].first < heap[i / 2].first) {
             std::swap(heap[i], heap[i / 2]);
@@ -70,17 +68,23 @@ class MinHeap {
     }
 
    public:
-    MinHeap(int max_size) {
-        heap.resize(max_size + 1);
-        heap_size = 0;
-    }
+    MinHeap() : heap_size(0) { heap.push_back({0, 0}); }
+
     bool empty() const { return heap_size == 0; }
+
     void push(int dist, int node) {
         heap_size++;
-        heap[heap_size] = {dist, node};
+        if (heap_size >= (int)heap.size()) {
+            heap.push_back({dist, node});
+        } else {
+            heap[heap_size] = {dist, node};
+        }
         sift_up(heap_size);
     }
+
     std::pair<int, int> pop() {
+        if (heap_size == 0) return {INF, -1};
+
         std::pair<int, int> top = heap[1];
         heap[1] = heap[heap_size];
         heap_size--;
@@ -90,8 +94,7 @@ class MinHeap {
 };
 
 // ===========================================================================
-// FAST I/O - KỸ THUẬT ĐỌC DỮ LIỆU SIÊU TỐC TRONG THI ĐẤU
-// Tư duy: Sử dụng fread thay vì cin/scanf để giảm chi phí đồng bộ I/O.
+// FAST I/O
 // ===========================================================================
 struct FastScanner {
     static const int BUFSIZE = 1 << 20;
@@ -129,22 +132,48 @@ struct FastScanner {
 
 bool noi_long(int u, int v, int w, std::vector<int>& dist,
               std::vector<int>& parent, Counters& ctr);
-void dijkstra_csr(int n, int s, const CSRGraph& adj, std::vector<int>& dist,
-                  std::vector<int>& parent, Counters& ctr);
-void dijkstra_dial(int n, int s, const CSRGraph& adj, int max_weight,
+
+void dijkstra_csr(int n, int s, int t, const CSRGraph& adj,
+                  std::vector<int>& dist, std::vector<int>& parent,
+                  Counters& ctr);
+
+void dijkstra_fib(int n, int s, int t, const CSRGraph& adj,
+                  std::vector<int>& dist, std::vector<int>& parent,
+                  Counters& ctr);
+
+void dijkstra_dial(int n, int s, int t, const CSRGraph& adj, int max_weight,
                    std::vector<int>& dist, std::vector<int>& parent,
                    Counters& ctr);
+
+// --- KHAI BÁO CÁC THUẬT TOÁN MỚI ---
+void dijkstra_pairing(int n, int s, int t, const CSRGraph& adj,
+                      std::vector<int>& dist, std::vector<int>& parent,
+                      Counters& ctr);
+
+void dijkstra_radix(int n, int s, int t, const CSRGraph& adj,
+                    std::vector<int>& dist, std::vector<int>& parent,
+                    Counters& ctr);
+
+void dijkstra_hollow(int n, int s, int t, const CSRGraph& adj,
+                     std::vector<int>& dist, std::vector<int>& parent,
+                     Counters& ctr);
+
+void dijkstra_relaxed(int n, int s, int t, const CSRGraph& adj,
+                      std::vector<int>& dist, std::vector<int>& parent,
+                      Counters& ctr);
+
 std::vector<int> bidirectional_dijkstra(int n, int s, int t,
                                         const CSRGraph& adj, int& total_weight);
+
 std::vector<int> a_star(int n, int s, int t, const CSRGraph& adj,
                         int& total_weight);
+
 std::vector<int> truy_vet(int s, int t, const std::vector<int>& dist,
                           const std::vector<int>& parent);
 
-// --- KHAI BÁO HÀM HEAPSORT (Đồ án 2) ---
 void day_xuong(std::vector<int>& a, int i, int heap_size);
 void tao_heap(std::vector<int>& a);
-void heapsort(std::vector<int>& a);         // Có in log
-void heapsort_no_log(std::vector<int>& a);  // Không in log (dùng cho benchmark)
+void heapsort(std::vector<int>& a);
+void heapsort_no_log(std::vector<int>& a);
 
 #endif  // DIJKSTRA_H

@@ -5,12 +5,19 @@ import re
 import sys
 
 def generate_random_graph(n, m, max_w):
+    # Chốt chặn an toàn: Số cạnh tối đa của đồ thị đơn vô hướng là n*(n-1)/2.
+    # Nếu m vượt quá giới hạn này, vòng lặp while sẽ chạy vô hạn. Ta cần giới hạn m.
+    max_edges = n * (n - 1) // 2
+    if m > max_edges:
+        m = max_edges
+
     edges = set()
     while len(edges) < m:
         u, v = random.randint(1, n), random.randint(1, n)
         if u != v:
             edge = (min(u, v), max(u, v))
-            if edge not in edges: edges.add(edge)
+            if edge not in edges: 
+                edges.add(edge)
     return [(u, v, random.randint(1, max_w)) for u, v in edges]
 
 def run_dijkstra_benchmark(case_name, n, m, max_w):
@@ -46,7 +53,8 @@ def run_heapsort_benchmark(case_name, n):
 
 if __name__ == "__main__":
     print("=====================================================================")
-    print("    BENCHMARK TOÀN DIỆN: 4 THUẬT TOÁN ĐỒ THỊ VÀ 1 THUẬT TOÁN SẮP XẾP   ")
+    # Cập nhật lại tiêu đề: Hiện tại có 5 thuật toán đồ thị (thêm Fibonacci Heap)
+    print("    BENCHMARK TOÀN DIỆN: 5 THUẬT TOÁN ĐỒ THỊ VÀ 1 THUẬT TOÁN SẮP XẾP   ")
     print("=====================================================================")
     
     print("\n--- PHẦN 1: ĐO HIỆU NĂNG TÌM ĐƯỜNG ĐI (ĐỒ ÁN 1) ---")

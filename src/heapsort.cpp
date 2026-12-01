@@ -42,7 +42,7 @@ void day_xuong(vector<int>& a, int i, int heap_size) {
  * Độ phức tạp O(n) - tối ưu hơn so với việc chèn từng phần tử O(n log n).
  */
 void tao_heap(vector<int>& a) {
-    int n = a.size() - 1;
+    int n = (int)a.size() - 1;
     for (int i = n / 2; i >= 1; i--) {
         day_xuong(a, i, n);
     }
@@ -64,7 +64,7 @@ void heapsort(vector<int>& a) {
         cout << a[i] << (i == a.size() - 1 ? "" : ",");
     cout << "];\n";
 
-    int heap_size = a.size() - 1;
+    int heap_size = (int)a.size() - 1;
     while (heap_size > 1) {
         swap(a[1], a[heap_size]);
         heap_size--;
@@ -77,7 +77,7 @@ void heapsort(vector<int>& a) {
  */
 void heapsort_no_log(vector<int>& a) {
     tao_heap(a);
-    int heap_size = a.size() - 1;
+    int heap_size = (int)a.size() - 1;
     while (heap_size > 1) {
         swap(a[1], a[heap_size]);
         heap_size--;

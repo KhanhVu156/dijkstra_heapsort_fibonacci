@@ -19,6 +19,10 @@ test_cases = [
     ("TC10_SameNode", 5, 3, 3, [(1, 2, 10), (2, 3, 10), (3, 4, 10)], [3], 0),
     ("TC11_LargeWeight", 2, 1, 2, [(1, 2, 1000000)], [1, 2], 1000000),
     ("TC12_Star", 5, 1, 5, [(1, 2, 1), (1, 3, 1), (1, 4, 1), (1, 5, 1)], [1, 5], 1),
+    # Bổ sung các ca kiểm thử biên theo yêu cầu (Mục 18)
+    ("TC13_SelfLoop", 3, 1, 3, [(1, 1, 5), (1, 2, 2), (2, 3, 2)], [1, 2, 3], 4),
+    ("TC14_FullDisconnect", 4, 1, 4, [(1, 2, 2), (3, 4, 2)], [], -1),
+    ("TC15_MultiPath", 4, 1, 4, [(1, 2, 1), (2, 4, 1), (1, 3, 1), (3, 4, 1)], [1, 2, 4], 2),
 ]
 
 def run_cpp_exe(n, s, t, edges):
@@ -53,7 +57,7 @@ def run_cpp_exe(n, s, t, edges):
     return path, total
 
 def test_static():
-    print("--- KIỂM THỬ TĨNH (12 CA CỐ ĐỊNH) ---")
+    print("--- KIỂM THỬ TĨNH (15 CA CỐ ĐỊNH) ---")
     pass_count = 0
     for case_id, n, s, t, edges, exp_path, exp_total in test_cases:
         path, total = run_cpp_exe(n, s, t, edges)
@@ -73,8 +77,8 @@ def test_static():
             
     return pass_count == len(test_cases)
 
-def test_fuzzing(num_tests=100):
-    print(f"\n--- FUZZING TEST (ĐỐI CHIẾU VỚI NETWORKX) ---")
+def test_fuzzing(num_tests=500):
+    print(f"\n--- FUZZING TEST (ĐỐI CHIẾU VỚI NETWORKX - {num_tests} CA) ---")
     for i in range(num_tests):
         n = random.randint(2, 20)
         m = random.randint(1, min(50, n * (n - 1) // 2))
@@ -104,6 +108,7 @@ def test_fuzzing(num_tests=100):
 def test_stress():
     print("\n--- STRESS TEST (n=50, m=1000) ---")
     n = 50
+    # Thêm cả self-loop vào stress test để kiểm tra khả năng lọc của CSR
     edges = [(random.randint(1, n), random.randint(1, n), random.randint(0, 100)) for _ in range(1000)]
     start = time.perf_counter()
     path, total = run_cpp_exe(n, 1, n, edges)
@@ -125,7 +130,7 @@ def test_error_handling():
         return False
 
 if __name__ == "__main__":
-    if test_static() and test_fuzzing(100) and test_stress() and test_error_handling():
+    if test_static() and test_fuzzing(500) and test_stress() and test_error_handling():
         print("\n=> TRẠNG THÁI: ĐẠT TOÀN BỘ KIỂM THỬ")
         sys.exit(0)
     else:
