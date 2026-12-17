@@ -76,6 +76,7 @@ class MinHeap {
     MinHeap() : heap_size(0) { heap.push_back({0, 0}); }
 
     bool empty() const { return heap_size == 0; }
+    void clear() { heap_size = 0; }  // giữ bộ nhớ
 
     void push(int dist, int node) {
         heap_size++;
@@ -207,7 +208,7 @@ struct PathResult {
 };
 
 /** Tên các thuật toán: csr, fib, dial, bidirectional, astar, pairing, radix,
- *  hollow, relaxed. */
+ *  hollow, relaxed, dary4, stdpq, ts_fib, ts_pairing. */
 const std::vector<std::string>& algorithm_names();
 
 /** Chạy thuật toán `name` từ s đến t. Ném std::invalid_argument nếu tên

@@ -51,6 +51,17 @@ static bool file_exists(const string& p) {
     return stat(p.c_str(), &st) == 0;
 }
 
+static void ensure_dir(const string& dir) {
+    // Tạo từng cấp thư mục (giống mkdir -p)
+    for (size_t i = 1; i <= dir.size(); ++i) {
+        if (i == dir.size() || dir[i] == '/') {
+            string part = dir.substr(0, i);
+            if (!file_exists(part) && mkdir(part.c_str(), 0755) != 0 && !file_exists(part))
+                throw runtime_error("Khong tao duoc thu muc " + part);
+        }
+    }
+}
+
 static ofstream open_csv(const string& path, const char* header) {
     bool fresh = !file_exists(path);
     ofstream f(path, ios::app);
@@ -62,18 +73,21 @@ static ofstream open_csv(const string& path, const char* header) {
 static void usage() {
     cerr << "Dung: ws_profile (--dimacs F | --edges F [--undirected] | --grid R C |"
             " --gnm N M | --rgg N K) [--maxw W] [--family NAME] [--sources K]"
-            " [--seed S] [--model dk|lazy|both] [--name LABEL] [--outdir DIR]\n";
+            " [--seed S] [--model dk|lazy|both] [--name LABEL] [--outdir DIR]"
+            " [--reweight real|shuffle|unit|uniform|exp|pareto|decoy|bimodal]"
+            " [--rw-p P] [--rw-h H] [--rw-scale S]\n";
     exit(2);
 }
 
 int main(int argc, char** argv) {
-    string dimacs, edges, name_override, family = "unknown", outdir = ".", model = "both";
+    string dimacs, edges, name_override, family = "unknown", rw_mode = "real", weights_label, outdir = ".", model = "both";
     bool undirected = false;
     int grid_r = 0, grid_c = 0, rgg_k = 0;
     int64_t gnm_n = 0, gnm_m = 0, rgg_n = 0;
     int32_t maxw = 1000;
     int sources = 20;
     uint64_t seed = 1;
+    double rw_p = 0.01, rw_h = 0, rw_scale = 0;
 
     for (int i = 1; i < argc; ++i) {
         string a = argv[i];
@@ -89,6 +103,11 @@ int main(int argc, char** argv) {
         else if (a == "--maxw") need(1), maxw = atoi(argv[++i]);
         else if (a == "--family") need(1), family = argv[++i];
         else if (a == "--name") need(1), name_override = argv[++i];
+        else if (a == "--reweight") need(1), rw_mode = argv[++i];
+        else if (a == "--rw-p") need(1), rw_p = atof(argv[++i]);
+        else if (a == "--rw-h") need(1), rw_h = atof(argv[++i]);
+        else if (a == "--rw-scale") need(1), rw_scale = atof(argv[++i]);
+        else if (a == "--weights-label") need(1), weights_label = argv[++i];
         else if (a == "--sources") need(1), sources = atoi(argv[++i]);
         else if (a == "--seed") need(1), seed = strtoull(argv[++i], nullptr, 10);
         else if (a == "--model") need(1), model = argv[++i];
@@ -111,15 +130,31 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (!name_override.empty()) g.name = name_override;
+    string weights;
+    try {
+        weights = reweight(g, rw_mode, rw_p, rw_h, rw_scale, seed + 7777);
+        if (!weights_label.empty()) weights = weights_label;
+    } catch (const exception& e) {
+        cerr << "LOI: " << e.what() << "\n";
+        return 1;
+    }
     double load_s = chrono::duration<double>(chrono::steady_clock::now() - t0).count();
-    cerr << g.name << ": n=" << g.n << " m=" << g.m() << " (doc " << load_s << " s)\n";
+    cerr << g.name << ": n=" << g.n << " m=" << g.m() << " weights=" << weights
+         << " (doc " << load_s << " s)\n";
 
-    ofstream fs = open_csv(outdir + "/ws_summary.csv",
-        "graph,family,n,m,model,source,reached,pops,pushes,decreases,"
+    ofstream fs, fr, fh;
+    try {
+    ensure_dir(outdir);
+    fs = open_csv(outdir + "/ws_summary.csv",
+        "graph,family,weights,n,m,model,source,reached,pops,pushes,decreases,"
         "sum_log_S,sum_log_TS,sum_log_TSD,sum_log_LY");
-    ofstream fr = open_csv(outdir + "/ws_rank.csv",
-        "graph,family,model,source,rank,pops,sum_log_S,sum_log_TS,sum_log_LY");
-    ofstream fh = open_csv(outdir + "/ws_hist.csv", "graph,family,model,metric,bucket,count");
+    fr = open_csv(outdir + "/ws_rank.csv",
+        "graph,family,weights,model,source,rank,pops,sum_log_S,sum_log_TS,sum_log_LY");
+    fh = open_csv(outdir + "/ws_hist.csv", "graph,family,weights,model,metric,bucket,count");
+    } catch (const exception& e) {
+        cerr << "LOI: " << e.what() << "\n";
+        return 1;
+    }
 
     mt19937_64 rng(seed ^ 0x9E3779B97F4A7C15ULL);
     uniform_int_distribution<int32_t> pick(0, g.n - 1);
@@ -145,13 +180,13 @@ int main(int argc, char** argv) {
             int64_t reached = 0;
             for (int64_t d : dist) reached += (d != DINF);
             const WsTotals& t = prof.totals;
-            fs << g.name << ',' << family << ',' << g.n << ',' << g.m() << ',' << md << ','
+            fs << g.name << ',' << family << ',' << weights << ',' << g.n << ',' << g.m() << ',' << md << ','
                << s << ',' << reached << ',' << t.pops << ',' << t.pushes << ','
                << t.decreases << ',' << t.logS << ',' << t.logTS << ',' << t.logTSD << ','
                << t.logLY << '\n';
             for (size_t r = 0; r < prof.rank_prefix.size(); ++r) {
                 const WsTotals& p = prof.rank_prefix[r];
-                fr << g.name << ',' << family << ',' << md << ',' << s << ',' << r << ','
+                fr << g.name << ',' << family << ',' << weights << ',' << md << ',' << s << ',' << r << ','
                    << p.pops << ',' << p.logS << ',' << p.logTS << ',' << p.logLY << '\n';
             }
             for (int b = 0; b < 64; ++b) {
@@ -170,7 +205,7 @@ int main(int argc, char** argv) {
         for (int q = 0; q < 3; ++q)
             for (int b = 0; b < 64; ++b)
                 if ((*hs[q])[b])
-                    fh << g.name << ',' << family << ',' << models[mi] << ',' << names[q]
+                    fh << g.name << ',' << family << ',' << weights << ',' << models[mi] << ',' << names[q]
                        << ',' << b << ',' << (*hs[q])[b] << '\n';
     }
     return 0;

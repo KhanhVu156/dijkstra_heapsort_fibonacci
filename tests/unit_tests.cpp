@@ -15,6 +15,9 @@
 #include "dijkstra.h"
 #include "fibonacci_heap.h"
 #include "node_pool.h"
+#include "dary_heap.h"
+#include "timestamp_heap.h"
+#include "lapq.h"
 
 using namespace std;
 
@@ -138,6 +141,25 @@ static void test_node_heap(const string& name, unsigned seed) {
         }
         CHECK(ref.empty());
     }
+    // clear(): heap dùng lại được và không phình bộ nhớ qua nhiều truy vấn
+    {
+        Heap h;
+        size_t cap = 0;
+        for (int q = 0; q < 50; ++q) {
+            h.clear();
+            CHECK(h.empty() && h.size() == 0);
+            vector<int> ks;
+            for (int i = 0; i < 300; ++i) {
+                int k = rng() % 1000;
+                h.insert(i, k);
+                ks.push_back(k);
+            }
+            sort(ks.begin(), ks.end());
+            for (int k : ks) CHECK(h.extract_min().first == k);
+            if (q == 0) cap = h.bytes_reserved();
+            CHECK(h.bytes_reserved() == cap);
+        }
+    }
     bool threw = false;
     try {
         Heap e;
@@ -167,6 +189,9 @@ static void test_node_pool() {
     for (int i = 0; i < 1000; ++i) pool.create(i, i);
     CHECK(pool.capacity() == cap);
     CHECK(pool.peak_nodes() == 1000);
+    pool.reset();  // giữ bộ nhớ, cấp phát lại từ đầu
+    for (int i = 0; i < 1000; ++i) CHECK(pool.create(i, i)->a == i);
+    CHECK(pool.capacity() == cap && pool.live_nodes() == 1000);
 
     // Heap tái sử dụng slot: chuỗi insert/extract xen kẽ với tối đa 10 phần
     // tử sống không được làm pool phình ra.
@@ -177,6 +202,131 @@ static void test_node_pool() {
     }
     CHECK(h.bytes_reserved() <= 64 * sizeof(PairingNode) * 2);
     cout << "[pool] NodePool done\n";
+}
+
+// Heap timestamp-optimal: kiểm tra Invariant 1 + bit S sau MỖI thao tác
+template <typename H>
+static void test_timestamp_invariants(const string& name) {
+    mt19937 rng(77);
+    for (int round = 0; round < 100; ++round) {
+        H h;
+        vector<typename H::Node*> handle;
+        vector<int> key;
+        vector<char> alive;
+        for (int op = 0; op < 400; ++op) {
+            int r = rng() % 10;
+            if (r < 5 || h.empty()) {
+                int k = rng() % 1000;
+                handle.push_back(h.insert((int)handle.size(), k));
+                key.push_back(k);
+                alive.push_back(1);
+            } else if (r < 7) {
+                int id = rng() % handle.size();
+                if (!alive[id]) continue;
+                key[id] -= rng() % 100;
+                handle[id] = h.decrease_key(handle[id], key[id]);
+            } else {
+                auto kv = h.extract_min();
+                alive[kv.second] = 0;
+            }
+            CHECK(h.check_invariants());
+        }
+    }
+    cout << "[heap] " << name << " invariants done\n";
+}
+
+static void test_dary_heap() {
+    mt19937 rng(8);
+    DaryHeap<4> h;
+    multiset<pair<int, int>> ref;  // heap chỉ so key: kiểm key nhỏ nhất + cặp tồn tại
+    auto pop_check = [&]() {
+        auto x = h.pop();
+        CHECK(x.first == ref.begin()->first);
+        auto it = ref.find(x);
+        CHECK(it != ref.end());
+        if (it != ref.end()) ref.erase(it);
+    };
+    for (int i = 0; i < 20000; ++i) {
+        if (rng() % 3 || ref.empty()) {
+            int k = rng() % 5000;
+            h.push(k, i);
+            ref.insert({k, i});
+        } else {
+            pop_check();
+        }
+    }
+    while (!ref.empty()) pop_check();
+    CHECK(h.empty());
+    cout << "[heap] 4-ary heap done\n";
+}
+
+// LAPQ: so với multiset ở cả 3 chế độ, với dự đoán tốt / nhiễu / đối nghịch.
+static void test_lapq() {
+    using namespace lapq;
+    {  // BitTree pred so với set
+        mt19937 rng(3);
+        for (size_t n : {1u, 63u, 64u, 65u, 5000u, 300000u}) {
+            BitTree t;
+            t.init(n);
+            set<int64_t> ref;
+            for (int op = 0; op < 4000; ++op) {
+                int64_t i = rng() % n;
+                if (rng() % 2) t.set(i), ref.insert(i);
+                else t.reset(i), ref.erase(i);
+                int64_t q = rng() % n;
+                auto it = ref.upper_bound(q);
+                int64_t want = it == ref.begin() ? -1 : *prev(it);
+                CHECK(t.pred(q) == want);
+            }
+        }
+    }
+    mt19937 rng(11);
+    vector<int> train;
+    for (int i = 0; i < 3000; ++i) train.push_back(rng() % 100000);
+    Predictor bs(train, Predictor::BSEARCH), cdf(train, Predictor::CDF);
+    vector<int> rev = train;  // dự đoán đối nghịch: hạng đảo ngược
+    for (int& x : rev) x = 100000 - x;
+    Predictor adv(rev, Predictor::BSEARCH);
+    CHECK(bs(-5) == 0 && bs(1 << 30) == train.size());
+    for (int mode = 0; mode < 5; ++mode) {
+        LearnedPQ q(mode <= 2 ? LearnedPQ::PREDICT : mode == 3 ? LearnedPQ::FRONT : LearnedPQ::PLAIN);
+        const Predictor* P = mode == 0 ? &bs : mode == 1 ? &cdf : &adv;
+        if (mode <= 2) q.set_predictor(P);
+        for (int round = 0; round < 3; ++round) {  // clear() rồi dùng lại
+            multiset<int> ref;
+            for (int op = 0; op < 6000; ++op) {
+                if (rng() % 3 || ref.empty()) {
+                    int k = rng() % 100000;
+                    q.push(k, op);
+                    ref.insert(k);
+                } else {
+                    CHECK(q.pop().first == *ref.begin());
+                    ref.erase(ref.begin());
+                }
+                if (op % 500 == 0) CHECK(q.check());
+            }
+            CHECK(q.size() == ref.size());
+            if (round < 2) {
+                q.clear();
+                CHECK(q.empty() && q.check());
+            } else {
+                while (!ref.empty()) {
+                    CHECK(q.pop().first == *ref.begin());
+                    ref.erase(ref.begin());
+                }
+                CHECK(q.empty() && q.check());
+            }
+        }
+    }
+    // Dự đoán hoàn hảo dùng ít so sánh hơn hẳn skip list thuần
+    vector<int> keys(20000);
+    for (int& k : keys) k = rng() % 1000000;
+    Predictor perfect(keys, Predictor::BSEARCH);
+    LearnedPQ a(LearnedPQ::PREDICT), b(LearnedPQ::PLAIN);
+    a.set_predictor(&perfect);
+    for (int k : keys) a.push(k, 0), b.push(k, 0);
+    CHECK(a.comparisons() * 3 < b.comparisons());
+    cout << "[heap] LAPQ done (cmps perfect=" << a.comparisons() << " plain=" << b.comparisons() << ")\n";
 }
 
 static void test_radix_heap() {
@@ -344,6 +494,12 @@ int main() {
     test_node_heap<PairingHeap, PairingNode>("pairing", 23456);
     test_node_heap<HollowHeap, HollowNode>("hollow", 34567);
     test_node_heap<RelaxedHeap, RelaxedNode>("relaxed", 45678);
+    test_node_heap<TimestampFibHeap, TimestampFibHeap::Node>("timestamp-fib", 56789);
+    test_node_heap<TimestampPairingHeap, TimestampPairingHeap::Node>("timestamp-pairing", 67890);
+    test_timestamp_invariants<TimestampFibHeap>("timestamp-fib");
+    test_timestamp_invariants<TimestampPairingHeap>("timestamp-pairing");
+    test_dary_heap();
+    test_lapq();
     test_radix_heap();
     test_heapsort();
     test_input_validation();

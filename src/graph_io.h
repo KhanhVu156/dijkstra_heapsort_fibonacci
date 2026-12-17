@@ -51,5 +51,29 @@ DiGraph gen_gnm(int32_t n, int64_t m, int32_t max_w, uint64_t seed);
  *  với k láng giềng gần nhất (hai chiều), trọng số = khoảng cách Euclid * 1e6
  *  (làm tròn, tối thiểu 1). Mô phỏng mạng đường bộ phẳng. */
 DiGraph gen_rgg_knn(int32_t n, int32_t k, uint64_t seed);
+/** Đồ thị "comb" (Haeupler et al. mục 1.2): đỉnh 0 có t cung dài tới u_i
+ *  (trọng số phân biệt, lớn hơn độ dài đường) và một đường r đỉnh cạnh 1.
+ *  Binary heap: ~ r log t; heap working-set: ~ r + t log t. */
+DiGraph gen_comb(int32_t t, int32_t r);
+
+// --- Đổi trọng số trên CÙNG cấu trúc đồ thị (RQ1b) --------------------------
+/**
+ * Thay trọng số của g (giữ nguyên cấu trúc). mode:
+ *   real     giữ nguyên
+ *   shuffle  hoán vị ngẫu nhiên các trọng số hiện có (giữ phân phối, phá
+ *            tương quan không gian)
+ *   unit     mọi cung = 1
+ *   uniform  đều trong [1, 2*scale]
+ *   exp      phân phối mũ, trung bình scale
+ *   pareto   Pareto đuôi nặng, alpha = p (mặc định 1.5), trung bình scale
+ *   decoy    "mồi nhử" (tổng quát hoá ví dụ comb của Haeupler et al.): mỗi
+ *            đỉnh là mồi với xác suất p; mọi cung ĐI VÀO mồi trở nên nặng.
+ *            Mồi được phát hiện sớm nhưng nằm lì trong heap tới cuối.
+ *   bimodal  mỗi cung nặng với xác suất p
+ * "Nặng": h <= 0 -> 1e9 + w (mồi bị pop sau mọi đỉnh khác); h > 0 -> w*h.
+ * scale <= 0: dùng trung vị trọng số hiện có. Trả về mô tả ngắn.
+ */
+std::string reweight(DiGraph& g, const std::string& mode, double p, double h,
+                     double scale, uint64_t seed);
 
 #endif  // GRAPH_IO_H

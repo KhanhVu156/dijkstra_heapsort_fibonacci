@@ -59,6 +59,8 @@ class NodePool {
     static constexpr std::size_t kMaxChunk = 1 << 16;
 
     std::vector<std::unique_ptr<Slot[]>> chunks;
+    std::vector<std::size_t> chunk_sizes;
+    std::size_t current = 0;   // chunk đang cấp phát kiểu bump
     Slot* free_head = nullptr;
     Slot* bump = nullptr;      // slot chưa dùng lần nào trong chunk cuối
     Slot* bump_end = nullptr;
@@ -68,12 +70,22 @@ class NodePool {
     std::size_t total_slots = 0;
 
     void grow() {
+        // Sau reset(): dùng lại các chunk đã có trước khi xin thêm bộ nhớ
+        if (!chunks.empty() && current + 1 < chunks.size() && bump == bump_end &&
+            bump != nullptr) {
+            ++current;
+            bump = chunks[current].get();
+            bump_end = bump + chunk_sizes[current];
+            return;
+        }
         std::unique_ptr<Slot[]> chunk(new Slot[next_chunk]);
         bump = chunk.get();
         bump_end = bump + next_chunk;
         total_slots += next_chunk;
         NODE_POOL_POISON(bump, next_chunk * sizeof(Slot));
         chunks.push_back(std::move(chunk));
+        chunk_sizes.push_back(next_chunk);
+        current = chunks.size() - 1;
         if (next_chunk < kMaxChunk) next_chunk *= 2;
     }
 
@@ -84,10 +96,21 @@ class NodePool {
 
     ~NodePool() {
         // Bỏ poison trước khi trả bộ nhớ, tránh báo lỗi giả trong ASan.
-        for (std::size_t i = 0, sz = kFirstChunk; i < chunks.size(); ++i) {
-            NODE_POOL_UNPOISON(chunks[i].get(), sz * sizeof(Slot));
-            if (sz < kMaxChunk) sz *= 2;
-        }
+        for (std::size_t i = 0; i < chunks.size(); ++i)
+            NODE_POOL_UNPOISON(chunks[i].get(), chunk_sizes[i] * sizeof(Slot));
+    }
+
+    /** Giải phóng MỌI node cùng lúc nhưng giữ lại bộ nhớ để tái sử dụng (dùng
+     *  khi chạy nhiều truy vấn liên tiếp). Mọi con trỏ node cũ trở nên vô hiệu. */
+    void reset() {
+        free_head = nullptr;
+        live = 0;
+        if (chunks.empty()) return;
+        for (std::size_t i = 0; i < chunks.size(); ++i)
+            NODE_POOL_POISON(chunks[i].get(), chunk_sizes[i] * sizeof(Slot));
+        current = 0;
+        bump = chunks[0].get();
+        bump_end = bump + chunk_sizes[0];
     }
 
     template <typename... Args>

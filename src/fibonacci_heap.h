@@ -61,6 +61,11 @@ class FibonacciHeap {
 
     bool empty() const;
     int size() const { return num_nodes; }
+    void clear() {
+        min_node = nullptr;
+        num_nodes = 0;
+        pool.reset();
+    }
     FibNode* insert(int vertex, int key);
     FibNode* find_min() const;
     // Trả về (key, vertex) và giải phóng node về pool. Heap rỗng: ném

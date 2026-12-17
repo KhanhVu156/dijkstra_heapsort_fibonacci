@@ -220,3 +220,90 @@ DiGraph gen_rgg_knn(int32_t n, int32_t k, uint64_t seed) {
     }
     return build_digraph(n, arcs, "rgg_n" + to_string(n) + "_k" + to_string(k));
 }
+
+DiGraph gen_comb(int32_t t, int32_t r) {
+    if (t < 1 || r < 1) throw invalid_argument("comb: t, r phai >= 1");
+    vector<Arc> arcs;
+    arcs.reserve((size_t)t + r);
+    // Cung tới u_i dài hơn cả đường (r cạnh trọng số 1) và đôi một phân biệt
+    for (int32_t i = 0; i < t; ++i) arcs.push_back({0, 1 + i, r + 1 + i});
+    int32_t prev = 0;
+    for (int32_t j = 0; j < r; ++j) {
+        arcs.push_back({prev, 1 + t + j, 1});
+        prev = 1 + t + j;
+    }
+    return build_digraph(1 + t + r, arcs, "comb_t" + to_string(t) + "_r" + to_string(r));
+}
+
+// ===========================================================================
+// ĐỔI TRỌNG SỐ (RQ1b)
+// ===========================================================================
+static int32_t clamp_w(double x) {
+    if (x < 1) return 1;
+    if (x > 2.0e9) return 2000000000;
+    return (int32_t)llround(x);
+}
+
+string reweight(DiGraph& g, const string& mode, double p, double h,
+                double scale, uint64_t seed) {
+    mt19937_64 rng(seed);
+    vector<int32_t>& w = g.weight;
+    if (mode == "real") return "real";
+    if (w.empty()) return mode;
+    if (scale <= 0) {
+        vector<int32_t> c(w);
+        nth_element(c.begin(), c.begin() + c.size() / 2, c.end());
+        scale = max(1, c[c.size() / 2]);
+    }
+    char buf[96];
+    auto heavy = [&](int32_t x) {
+        return h <= 0 ? clamp_w(1e9 + x) : clamp_w((double)x * h);
+    };
+    if (mode == "shuffle") {
+        shuffle(w.begin(), w.end(), rng);
+        return "shuffle";
+    }
+    if (mode == "unit") {
+        fill(w.begin(), w.end(), 1);
+        return "unit";
+    }
+    if (mode == "uniform") {
+        uniform_real_distribution<double> U(1.0, 2.0 * scale);
+        for (auto& x : w) x = clamp_w(U(rng));
+        snprintf(buf, sizeof buf, "uniform(mean=%.0f)", scale);
+        return buf;
+    }
+    if (mode == "exp") {
+        exponential_distribution<double> E(1.0 / scale);
+        for (auto& x : w) x = clamp_w(E(rng));
+        snprintf(buf, sizeof buf, "exp(mean=%.0f)", scale);
+        return buf;
+    }
+    if (mode == "pareto") {
+        double alpha = p > 1.0 ? p : 1.5;
+        double xm = scale * (alpha - 1.0) / alpha;
+        uniform_real_distribution<double> U(0.0, 1.0);
+        for (auto& x : w) x = clamp_w(xm / pow(1.0 - U(rng), 1.0 / alpha));
+        snprintf(buf, sizeof buf, "pareto(a=%.2f;mean=%.0f)", alpha, scale);
+        return buf;
+    }
+    if (mode == "decoy") {
+        if (p < 0 || p > 1) throw invalid_argument("decoy: p phai trong [0,1]");
+        bernoulli_distribution B(p);
+        vector<char> is_decoy(g.n);
+        for (auto& d : is_decoy) d = B(rng);
+        for (size_t i = 0; i < g.head.size(); ++i)
+            if (is_decoy[g.head[i]]) w[i] = heavy(w[i]);
+        snprintf(buf, sizeof buf, "decoy(p=%g;h=%g)", p, h);
+        return buf;
+    }
+    if (mode == "bimodal") {
+        if (p < 0 || p > 1) throw invalid_argument("bimodal: p phai trong [0,1]");
+        bernoulli_distribution B(p);
+        for (auto& x : w)
+            if (B(rng)) x = heavy(x);
+        snprintf(buf, sizeof buf, "bimodal(p=%g;h=%g)", p, h);
+        return buf;
+    }
+    throw invalid_argument("reweight: mode khong ton tai: " + mode);
+}

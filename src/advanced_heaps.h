@@ -50,6 +50,11 @@ class PairingHeap {
 
     bool empty() const;
     int size() const { return count; }
+    void clear() {
+        root = nullptr;
+        count = 0;
+        pool.reset();
+    }
     PairingNode* insert(int vertex, int key);
     PairingNode* find_min() const;
     std::pair<int, int> extract_min();
@@ -79,6 +84,11 @@ class RadixHeap {
    public:
     RadixHeap();
     bool empty() const;
+    void clear() {
+        for (auto& b : buckets) b.clear();
+        last_extracted = 0;
+        size = 0;
+    }
     // Ném std::logic_error nếu key < key đã lấy ra gần nhất (vi phạm đơn điệu)
     // hoặc key âm.
     void insert(int vertex, int key);
@@ -144,6 +154,11 @@ class HollowHeap {
 
     bool empty() const;
     int size() const;
+    void clear() {
+        root = nullptr;
+        count = 0;
+        pool.reset();
+    }
     HollowNode* insert(int vertex, int key);
     HollowNode* find_min() const;
     // Trả về (key, vertex). Gọi trên heap rỗng ném std::out_of_range.
@@ -203,6 +218,12 @@ class RelaxedHeap {
 
     bool empty() const;
     int size() const { return count; }
+    void clear() {
+        roots.clear();
+        min_node = nullptr;
+        count = 0;
+        pool.reset();
+    }
     RelaxedNode* insert(int vertex, int key);
     RelaxedNode* find_min() const;
     std::pair<int, int> extract_min();

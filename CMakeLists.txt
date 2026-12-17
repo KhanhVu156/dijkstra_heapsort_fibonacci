@@ -56,6 +56,8 @@ target_include_directories(rq1_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(rq1_core PUBLIC algo_core)
 add_executable(ws_profile tools/ws_profile.cpp)
 target_link_libraries(ws_profile PRIVATE rq1_core)
+add_executable(bench_sssp tools/bench_sssp.cpp)
+target_link_libraries(bench_sssp PRIVATE rq1_core)
 
 # ---------------------------------------------------------------------------
 # Chương trình console

@@ -198,7 +198,61 @@ static void test_rgg_knn_exact() {
     cout << "[rq1] rgg knn exactness done\n";
 }
 
+static void test_reweight() {
+    DiGraph g = gen_grid(30, 30, 100, 5);
+    vector<int32_t> orig = g.weight;
+    DiGraph a = g;
+    reweight(a, "shuffle", 0, 0, 0, 1);
+    vector<int32_t> s1 = orig, s2 = a.weight;
+    sort(s1.begin(), s1.end());
+    sort(s2.begin(), s2.end());
+    CHECK(s1 == s2 && a.weight != orig);  // cùng phân phối, khác vị trí
+
+    DiGraph b = g, c = g;
+    reweight(b, "decoy", 0.1, 0, 0, 9);
+    reweight(c, "decoy", 0.1, 0, 0, 9);
+    CHECK(b.weight == c.weight);  // tất định theo seed
+    // Mọi cung đi vào cùng một đỉnh: hoặc đều nặng, hoặc đều giữ nguyên
+    vector<int> heavy_in(g.n, 0), total_in(g.n, 0);
+    for (size_t i = 0; i < b.head.size(); ++i) {
+        total_in[b.head[i]]++;
+        if (b.weight[i] >= 1000000000) heavy_in[b.head[i]]++;
+        else CHECK(b.weight[i] == orig[i]);
+    }
+    int decoys = 0;
+    for (int v = 0; v < g.n; ++v) {
+        CHECK(heavy_in[v] == 0 || heavy_in[v] == total_in[v]);
+        decoys += heavy_in[v] > 0;
+    }
+    CHECK(decoys > 40 && decoys < 150);  // ~ 10% của 900
+
+    DiGraph u = g;
+    reweight(u, "unit", 0, 0, 0, 1);
+    CHECK(*max_element(u.weight.begin(), u.weight.end()) == 1);
+    bool threw = false;
+    try { reweight(u, "khong_co", 0, 0, 0, 1); } catch (const invalid_argument&) { threw = true; }
+    CHECK(threw);
+    cout << "[rq1] reweight done\n";
+}
+
+// ĐỐI CHỨNG DƯƠNG: đồ thị comb của Haeupler et al. (mục 1.2). Nguồn s có t
+// cung dài tới u_i và một đường r = t^2 đỉnh với cạnh ngắn. Binary heap trả
+// ~ r log t, heap working-set ~ r + t log t => R_TS phải rất nhỏ.
+static void test_comb_positive_control() {
+    int t = 64, r = t * t;
+    int n = 1 + t + r;
+    DiGraph g = gen_comb(t, r);
+    CHECK(g.n == n && g.m() == t + r);
+    WorkingSetProfiler p(n, n);
+    ws::run_dk(g, 0, p);
+    double R = p.totals.logTS / p.totals.logS;
+    CHECK(R < 0.25);
+    cout << "[rq1] comb positive control: R_TS=" << R << "\n";
+}
+
 int main() {
+    test_reweight();
+    test_comb_positive_control();
     test_profiler_hand_example();
     test_profiler_random_vs_naive();
     test_graph_io();

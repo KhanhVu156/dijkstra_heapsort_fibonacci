@@ -24,7 +24,8 @@ except ImportError:  # NetworkX là tuỳ chọn
     nx = None
 
 ALGORITHMS = ["csr", "fib", "dial", "bidirectional", "astar",
-              "pairing", "radix", "hollow", "relaxed"]
+              "pairing", "radix", "hollow", "relaxed", "dary4", "stdpq",
+              "ts_fib", "ts_pairing"]
 
 # (id, n, s, t, edges, tổng mong đợi)
 STATIC_CASES = [
@@ -108,13 +109,13 @@ class Runner:
                 print(f"   {cid}/{name}: duong di khong hop le {path}")
             elif expected < 0 and path:
                 ok = False
-        self.check(f"{cid} (9 thuat toan)", ok)
+        self.check(f"{cid} (tat ca thuat toan)", ok)
         return ok
 
     # -- Fuzzing ---------------------------------------------------------------
     def test_fuzzing(self, num_tests):
         ref_name = "Python heapq" + (" + NetworkX" if nx else "")
-        print(f"\n--- FUZZING: 9 thuat toan vs {ref_name} ({num_tests} ca) ---")
+        print(f"\n--- FUZZING: tat ca thuat toan vs {ref_name} ({num_tests} ca) ---")
         failures_before = self.failed
         for i in range(num_tests):
             n = random.randint(1, 30)
@@ -178,7 +179,7 @@ class Runner:
 
     # -- Stress / benchmark tự kiểm tra --------------------------------------
     def test_stress(self):
-        print("\n--- STRESS (n=20000, m=100000, mode 3 tu doi chieu 9 thuat toan) ---")
+        print("\n--- STRESS (n=20000, m=100000, mode 3 tu doi chieu moi thuat toan) ---")
         n, m = 20000, 100000
         edges = [(random.randint(1, n), random.randint(1, n), random.randint(0, 1000))
                  for _ in range(m)]

@@ -4,7 +4,9 @@
 #include <queue>
 #include <stdexcept>
 
+#include "dary_heap.h"
 #include "fibonacci_heap.h"
+#include "timestamp_heap.h"
 
 using namespace std;
 
@@ -170,6 +172,52 @@ void dijkstra_relaxed(int n, int s, int t, const CSRGraph& adj,
     dijkstra_decrease_key<RelaxedHeap, RelaxedNode>(n, s, t, adj, dist, parent,
                                                     ctr);
 }
+
+static void dijkstra_ts_fib(int n, int s, int t, const CSRGraph& adj,
+                            vector<int>& dist, vector<int>& parent, Counters& ctr) {
+    dijkstra_decrease_key<TimestampFibHeap, TimestampFibHeap::Node>(
+        n, s, t, adj, dist, parent, ctr);
+}
+
+static void dijkstra_ts_pairing(int n, int s, int t, const CSRGraph& adj,
+                                vector<int>& dist, vector<int>& parent,
+                                Counters& ctr) {
+    dijkstra_decrease_key<TimestampPairingHeap, TimestampPairingHeap::Node>(
+        n, s, t, adj, dist, parent, ctr);
+}
+
+// ===========================================================================
+// KHUÔN CHUNG CHO HEAP MẢNG + LAZY DELETION (4-ary, std::priority_queue)
+// ===========================================================================
+template <typename PQ>
+static void dijkstra_lazy(int n, int s, int t, const CSRGraph& adj,
+                          vector<int>& dist, vector<int>& parent, Counters& ctr,
+                          PQ& pq) {
+    init_sssp(n, s, dist, parent);
+    pq.push(0, s);
+    while (!pq.empty()) {
+        auto top = pq.pop();
+        ctr.pops++;
+        int d = top.first, u = top.second;
+        if (d > dist[u]) continue;
+        if (u == t) break;
+        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
+            int v = adj.to[i];
+            if (noi_long(u, v, adj.weight[i], dist, parent, ctr)) pq.push(dist[v], v);
+        }
+    }
+}
+
+struct StdPQ {
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> q;
+    bool empty() const { return q.empty(); }
+    void push(int k, int v) { q.emplace(k, v); }
+    pair<int, int> pop() {
+        auto x = q.top();
+        q.pop();
+        return x;
+    }
+};
 
 // ===========================================================================
 // DIJKSTRA SỬ DỤNG RADIX HEAP (LAZY DELETION)
@@ -371,9 +419,10 @@ vector<int> truy_vet(int s, int t, const vector<int>& dist,
 // REGISTRY
 // ===========================================================================
 const vector<string>& algorithm_names() {
-    static const vector<string> names = {"csr",     "fib",   "dial",
-                                         "bidirectional", "astar", "pairing",
-                                         "radix",   "hollow", "relaxed"};
+    static const vector<string> names = {
+        "csr",    "fib",     "dial",   "bidirectional", "astar",   "pairing",
+        "radix",  "hollow",  "relaxed", "dary4",        "stdpq",   "ts_fib",
+        "ts_pairing"};
     return names;
 }
 
@@ -409,6 +458,17 @@ PathResult run_algorithm(const string& name, int n, int s, int t,
         dijkstra_hollow(n, s, t, adj, dist, parent, r.ctr);
     else if (name == "relaxed")
         dijkstra_relaxed(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "ts_fib")
+        dijkstra_ts_fib(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "ts_pairing")
+        dijkstra_ts_pairing(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "dary4") {
+        DaryHeap<4> pq;
+        dijkstra_lazy(n, s, t, adj, dist, parent, r.ctr, pq);
+    } else if (name == "stdpq") {
+        StdPQ pq;
+        dijkstra_lazy(n, s, t, adj, dist, parent, r.ctr, pq);
+    }
     else
         throw invalid_argument("Thuat toan khong ton tai: " + name);
 
