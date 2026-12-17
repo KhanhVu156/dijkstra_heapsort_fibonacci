@@ -49,6 +49,15 @@ if(ENABLE_LTO AND NOT ENABLE_SANITIZERS)
 endif()
 
 # ---------------------------------------------------------------------------
+# Hạ tầng thực nghiệm RQ1 (working-set của Dijkstra trên đồ thị có hướng)
+# ---------------------------------------------------------------------------
+add_library(rq1_core STATIC src/graph_io.cpp)
+target_include_directories(rq1_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(rq1_core PUBLIC algo_core)
+add_executable(ws_profile tools/ws_profile.cpp)
+target_link_libraries(ws_profile PRIVATE rq1_core)
+
+# ---------------------------------------------------------------------------
 # Chương trình console
 # ---------------------------------------------------------------------------
 add_executable(dijkstra src/main.cpp)
@@ -84,6 +93,9 @@ if(BUILD_TESTING)
     add_executable(unit_tests tests/unit_tests.cpp)
     target_link_libraries(unit_tests PRIVATE algo_core)
     add_test(NAME unit_tests COMMAND unit_tests)
+    add_executable(rq1_tests tests/rq1_tests.cpp)
+    target_link_libraries(rq1_tests PRIVATE rq1_core)
+    add_test(NAME rq1_tests COMMAND rq1_tests)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
