@@ -1,70 +1,71 @@
-import subprocess
-import platform
+"""Benchmark 9 thuật toán đồ thị và Heapsort.
+
+Chạy:  python scripts/benchmark.py [--exe PATH] [--reps R] [--seed S]
+
+Mỗi thuật toán được chạy R lần, lấy thời gian NHỎ NHẤT (giảm nhiễu). Chương
+trình C++ tự đối chiếu kết quả của 9 thuật toán và báo "SAI KET QUA" nếu lệch.
+Thời gian đo bên trong C++ nên không tính I/O và khởi động tiến trình.
+"""
+import argparse
+import os
 import random
-import re
 import sys
 
-def generate_random_graph(n, m, max_w):
-    # Chốt chặn an toàn: Số cạnh tối đa của đồ thị đơn vô hướng là n*(n-1)/2.
-    # Nếu m vượt quá giới hạn này, vòng lặp while sẽ chạy vô hạn. Ta cần giới hạn m.
-    max_edges = n * (n - 1) // 2
-    if m > max_edges:
-        m = max_edges
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import find_exe, graph_input, run_exe  # noqa: E402
 
-    edges = set()
+
+def random_connected_graph(n, m, max_w):
+    """Cây khung ngẫu nhiên (đảm bảo liên thông) + cạnh ngẫu nhiên."""
+    edges = []
+    for v in range(2, n + 1):
+        edges.append((random.randint(1, v - 1), v, random.randint(1, max_w)))
     while len(edges) < m:
         u, v = random.randint(1, n), random.randint(1, n)
         if u != v:
-            edge = (min(u, v), max(u, v))
-            if edge not in edges: 
-                edges.add(edge)
-    return [(u, v, random.randint(1, max_w)) for u, v in edges]
+            edges.append((u, v, random.randint(1, max_w)))
+    return edges
 
-def run_dijkstra_benchmark(case_name, n, m, max_w):
-    edges = generate_random_graph(n, m, max_w)
-    input_str = f"3\n{n} {m}\n" # Mode 3
-    for u, v, w in edges: input_str += f"{u} {v} {w}\n"
-    input_str += f"1 {n}\n"
 
-    exe_name = '../build/dijkstra.exe' if platform.system() == 'Windows' else '../build/dijkstra'
-    try:
-        process = subprocess.run([exe_name], input=input_str, text=True, capture_output=True, encoding='utf-8')
-        output = process.stdout
-        print(f"\n[ĐỒ THỊ - {case_name}] n={n}, m={m}, max_w={max_w}")
-        print(output.strip())
-    except FileNotFoundError:
-        print(f"FATAL: Không tìm thấy file '{exe_name}'.")
-        sys.exit(1)
+def bench_graph(exe, name, n, m, max_w, reps):
+    edges = random_connected_graph(n, m, max_w)
+    code, out = run_exe(exe, graph_input(3, n, 1, n, edges, extra=str(reps)), timeout=600)
+    print(f"\n[DO THI - {name}] n={n}, m={m}, max_w={max_w}")
+    print(out.strip())
+    return code == 0
 
-def run_heapsort_benchmark(case_name, n):
-    # Sinh mảng ngẫu nhiên
-    arr = [random.randint(-1000, 1000) for _ in range(n)]
-    input_str = f"4\n{n}\n" + " ".join(map(str, arr)) + "\n"
 
-    exe_name = '../build/dijkstra.exe' if platform.system() == 'Windows' else '../build/dijkstra'
-    try:
-        process = subprocess.run([exe_name], input=input_str, text=True, capture_output=True, encoding='utf-8')
-        output = process.stdout
-        print(f"[MẢNG - {case_name}] n={n}")
-        print(output.strip())
-    except FileNotFoundError:
-        print(f"FATAL: Không tìm thấy file '{exe_name}'.")
-        sys.exit(1)
+def bench_sort(exe, name, n):
+    arr = [random.randint(-10**9, 10**9) for _ in range(n)]
+    code, out = run_exe(exe, f"4\n{n}\n{' '.join(map(str, arr))}\n", timeout=600)
+    print(f"[MANG - {name}] {out.strip()}")
+    return code == 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--exe")
+    ap.add_argument("--reps", type=int, default=5)
+    ap.add_argument("--seed", type=int, default=1)
+    args = ap.parse_args()
+    random.seed(args.seed)
+    exe = find_exe(args.exe)
+
+    print("=" * 70)
+    print("  BENCHMARK: 9 THUAT TOAN DUONG DI NGAN NHAT + HEAPSORT")
+    print("=" * 70)
+    ok = True
+    ok &= bench_graph(exe, "Thua, trong so nho", 10000, 40000, 10, args.reps)
+    ok &= bench_graph(exe, "Thua, trong so lon", 10000, 40000, 100000, args.reps)
+    ok &= bench_graph(exe, "Day", 2000, 400000, 1000, args.reps)
+    ok &= bench_graph(exe, "Lon", 200000, 1000000, 1000, max(1, args.reps // 2))
+
+    print("\n--- HEAPSORT ---")
+    for name, n in [("nho", 1000), ("vua", 100000), ("lon", 1000000)]:
+        ok &= bench_sort(exe, name, n)
+    print("=" * 70)
+    sys.exit(0 if ok else 1)
+
 
 if __name__ == "__main__":
-    print("=====================================================================")
-    # Cập nhật lại tiêu đề: Hiện tại có 5 thuật toán đồ thị (thêm Fibonacci Heap)
-    print("    BENCHMARK TOÀN DIỆN: 5 THUẬT TOÁN ĐỒ THỊ VÀ 1 THUẬT TOÁN SẮP XẾP   ")
-    print("=====================================================================")
-    
-    print("\n--- PHẦN 1: ĐO HIỆU NĂNG TÌM ĐƯỜNG ĐI (ĐỒ ÁN 1) ---")
-    run_dijkstra_benchmark("Trọng số nhỏ", n=50, m=100, max_w=10)
-    run_dijkstra_benchmark("Trọng số lớn", n=50, m=100, max_w=10000)
-    run_dijkstra_benchmark("Đồ thị dày đặc", n=50, m=1200, max_w=100)
-    
-    print("\n--- PHẦN 2: ĐO HIỆU NĂNG SẮP XẾP (ĐỒ ÁN 2) ---")
-    run_heapsort_benchmark("Mảng nhỏ", n=1000)
-    run_heapsort_benchmark("Mảng vừa", n=10000)
-    run_heapsort_benchmark("Mảng lớn", n=100000)
-    
-    print("\n=====================================================================")
+    main()

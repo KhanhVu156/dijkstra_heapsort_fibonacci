@@ -3,12 +3,17 @@
 
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "advanced_heaps.h"  // Tích hợp các Heap mới
 
-const int INF = 1e9;
+const int INF = 1000000000;
+
+// Giới hạn độ dài đường đi đơn dài nhất có thể có (xem build_csr) để
+// dist[u] + w không bao giờ tràn int.
+const long long MAX_TOTAL_WEIGHT = INF - 1;
 
 /**
  * @brief Một cung trong danh sách kề truyền thống.
@@ -99,36 +104,57 @@ class MinHeap {
 struct FastScanner {
     static const int BUFSIZE = 1 << 20;
     int idx, size;
-    char buf[BUFSIZE];
-    FastScanner() : idx(0), size(0) {}
-    inline char read() {
+    // Bộ đệm cấp phát trên heap: mảng 1 MiB trên stack (bản cũ) dễ gây
+    // stack overflow trên Windows (stack mặc định chỉ 1 MiB).
+    std::vector<char> buf;
+    FILE* in;
+    explicit FastScanner(FILE* f = stdin)
+        : idx(0), size(0), buf(BUFSIZE), in(f) {}
+    inline int read() {
         if (idx >= size) {
-            size = (int)fread(buf, 1, BUFSIZE, stdin);
+            size = (int)fread(buf.data(), 1, BUFSIZE, in);
             idx = 0;
-            if (size == 0) return 0;
+            if (size <= 0) return -1;
         }
-        return buf[idx++];
+        return (unsigned char)buf[idx++];
     }
+    // Đọc số nguyên tiếp theo. Trả về false nếu hết dữ liệu hoặc gặp ký tự
+    // không hợp lệ (chữ cái, dấu '-' đứng một mình...).
     template <typename T>
     bool nextInt(T& out) {
-        char c;
-        T sign = 1;
-        out = 0;
-        c = read();
-        if (!c) return false;
-        while (c != '-' && (c < '0' || c > '9')) {
-            c = read();
-            if (!c) return false;
-        }
+        int c = read();
+        while (c == ' ' || c == '\n' || c == '\r' || c == '\t') c = read();
+        if (c == -1) return false;
+        bool neg = false;
         if (c == '-') {
-            sign = -1;
+            neg = true;
             c = read();
         }
-        for (; c >= '0' && c <= '9'; c = read()) out = out * 10 + c - '0';
-        out *= sign;
+        if (c < '0' || c > '9') return false;
+        long long v = 0;
+        for (; c >= '0' && c <= '9'; c = read()) {
+            v = v * 10 + (c - '0');
+            if (v > 4000000000LL) return false;  // chặn tràn số
+        }
+        if (c != -1 && c != ' ' && c != '\n' && c != '\r' && c != '\t')
+            return false;
+        out = (T)(neg ? -v : v);
         return true;
     }
 };
+
+// ===========================================================================
+// XÂY DỰNG ĐỒ THỊ
+// ===========================================================================
+/**
+ * @brief Chuyển danh sách cạnh (u, v, w) của đồ thị VÔ HƯỚNG sang CSR.
+ * Khuyên (u == v) bị bỏ qua. Ném std::invalid_argument nếu n < 1, đỉnh nằm
+ * ngoài [1, n], trọng số âm, hoặc tổng trọng số có thể gây tràn số.
+ */
+CSRGraph build_csr(int n, const std::vector<std::tuple<int, int, int>>& edges);
+
+/** Trả về trọng số lớn nhất (tối thiểu 1) — dùng cho Dial. */
+int max_edge_weight(const CSRGraph& g);
 
 bool noi_long(int u, int v, int w, std::vector<int>& dist,
               std::vector<int>& parent, Counters& ctr);
@@ -170,6 +196,24 @@ std::vector<int> a_star(int n, int s, int t, const CSRGraph& adj,
 
 std::vector<int> truy_vet(int s, int t, const std::vector<int>& dist,
                           const std::vector<int>& parent);
+
+// ===========================================================================
+// REGISTRY: chạy thuật toán theo tên (dùng chung cho CLI, Python, unit test)
+// ===========================================================================
+struct PathResult {
+    int total = -1;         // -1 nếu không có đường
+    std::vector<int> path;  // rỗng nếu không có đường
+    Counters ctr;
+};
+
+/** Tên các thuật toán: csr, fib, dial, bidirectional, astar, pairing, radix,
+ *  hollow, relaxed. */
+const std::vector<std::string>& algorithm_names();
+
+/** Chạy thuật toán `name` từ s đến t. Ném std::invalid_argument nếu tên
+ *  không tồn tại hoặc s/t nằm ngoài [1, n]. */
+PathResult run_algorithm(const std::string& name, int n, int s, int t,
+                         const CSRGraph& adj);
 
 void day_xuong(std::vector<int>& a, int i, int heap_size);
 void tao_heap(std::vector<int>& a);

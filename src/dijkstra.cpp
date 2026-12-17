@@ -2,10 +2,63 @@
 
 #include <algorithm>
 #include <queue>
+#include <stdexcept>
 
 #include "fibonacci_heap.h"
 
 using namespace std;
+
+// ===========================================================================
+// XÂY DỰNG CSR (dùng chung cho CLI, bindings và unit test)
+// ===========================================================================
+CSRGraph build_csr(int n, const vector<tuple<int, int, int>>& edges) {
+    if (n < 1) throw invalid_argument("So dinh n phai >= 1");
+
+    long long total = 0, max_w = 0;
+    for (const auto& e : edges) {
+        int u = get<0>(e), v = get<1>(e), w = get<2>(e);
+        if (u < 1 || u > n || v < 1 || v > n)
+            throw invalid_argument("Dinh nam ngoai khoang [1, n]");
+        if (w < 0) throw invalid_argument("Trong so am");
+        if (u != v) total += w, max_w = max(max_w, (long long)w);
+    }
+    // Đường đi đơn dài nhất <= min(tổng trọng số, (n-1) * max_w). Nếu cận này
+    // < INF thì mọi dist hữu hạn < INF và dist[u] + w < 2 * INF < INT_MAX.
+    long long longest_simple_path = min(total, (long long)(n - 1) * max_w);
+    if (longest_simple_path > MAX_TOTAL_WEIGHT)
+        throw invalid_argument("Tong trong so qua lon (co the tran so)");
+
+    CSRGraph g;
+    g.offset.assign(n + 2, 0);
+    // Bước 1: đếm bậc
+    for (const auto& e : edges) {
+        int u = get<0>(e), v = get<1>(e);
+        if (u == v) continue;  // bỏ khuyên
+        g.offset[u + 1]++;
+        g.offset[v + 1]++;
+    }
+    // Bước 2: cộng dồn
+    for (int i = 1; i <= n + 1; ++i) g.offset[i] += g.offset[i - 1];
+    // Bước 3: điền dữ liệu
+    g.to.resize(g.offset[n + 1]);
+    g.weight.resize(g.offset[n + 1]);
+    vector<int> curr = g.offset;
+    for (const auto& e : edges) {
+        int u = get<0>(e), v = get<1>(e), w = get<2>(e);
+        if (u == v) continue;
+        g.to[curr[u]] = v;
+        g.weight[curr[u]++] = w;
+        g.to[curr[v]] = u;
+        g.weight[curr[v]++] = w;
+    }
+    return g;
+}
+
+int max_edge_weight(const CSRGraph& g) {
+    int mw = 1;
+    for (int w : g.weight) mw = max(mw, w);
+    return mw;
+}
 
 // ===========================================================================
 // PHÉP NỚI LỎNG (RELAXATION)
@@ -22,14 +75,18 @@ bool noi_long(int u, int v, int w, vector<int>& dist, vector<int>& parent,
     return false;
 }
 
-// ===========================================================================
-// DIJKSTRA CSR (SỬ DỤNG CUSTOM MIN-HEAP)
-// ===========================================================================
-void dijkstra_csr(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
-                  vector<int>& parent, Counters& ctr) {
+static void init_sssp(int n, int s, vector<int>& dist, vector<int>& parent) {
     dist.assign(n + 1, INF);
     parent.assign(n + 1, -1);
     dist[s] = 0;
+}
+
+// ===========================================================================
+// DIJKSTRA CSR (SỬ DỤNG CUSTOM MIN-HEAP, LAZY DELETION)
+// ===========================================================================
+void dijkstra_csr(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
+                  vector<int>& parent, Counters& ctr) {
+    init_sssp(n, s, dist, parent);
 
     MinHeap pq;
     pq.push(0, s);
@@ -38,119 +95,117 @@ void dijkstra_csr(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
         auto top = pq.pop();
         int d = top.first;
         int u = top.second;
-
         ctr.pops++;
 
-        if (u == t && t != -1) break;
-
-        if (d > dist[u]) continue;
+        if (d > dist[u]) continue;  // bản ghi cũ (stale)
+        if (u == t) break;          // đích đã chốt -> thoát sớm
 
         for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
             int v = adj.to[i];
-            int w = adj.weight[i];
-            if (noi_long(u, v, w, dist, parent, ctr)) {
+            if (noi_long(u, v, adj.weight[i], dist, parent, ctr))
                 pq.push(dist[v], v);
-            }
         }
     }
 }
 
 // ===========================================================================
-// DIJKSTRA SỬ DỤNG FIBONACCI HEAP
+// KHUÔN CHUNG CHO CÁC HEAP CÓ DECREASE_KEY (Fibonacci, Pairing, Relaxed)
+// Heap trả về node đã tách khỏi cấu trúc; ta delete node sau khi xử lý.
 // ===========================================================================
+template <typename Heap, typename Node>
+static void dijkstra_decrease_key(int n, int s, int t, const CSRGraph& adj,
+                                  vector<int>& dist, vector<int>& parent,
+                                  Counters& ctr) {
+    init_sssp(n, s, dist, parent);
+
+    Heap heap;
+    vector<Node*> handle(n + 1, nullptr);
+    vector<char> done(n + 1, 0);
+    handle[s] = heap.insert(s, 0);
+
+    while (!heap.empty()) {
+        Node* min_node = heap.extract_min();
+        int u = min_node->vertex;
+        delete min_node;
+        handle[u] = nullptr;
+        done[u] = 1;
+        ctr.pops++;
+
+        if (u == t) break;
+
+        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
+            int v = adj.to[i];
+            if (done[v]) continue;
+            if (noi_long(u, v, adj.weight[i], dist, parent, ctr)) {
+                if (handle[v] == nullptr)
+                    handle[v] = heap.insert(v, dist[v]);
+                else
+                    heap.decrease_key(handle[v], dist[v]);
+            }
+        }
+    }
+}
+
 void dijkstra_fib(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
                   vector<int>& parent, Counters& ctr) {
-    dist.assign(n + 1, INF);
-    parent.assign(n + 1, -1);
-    dist[s] = 0;
-
-    FibonacciHeap fib_heap;
-    vector<FibNode*> node_ptrs(n + 1, nullptr);
-
-    node_ptrs[s] = fib_heap.insert(s, 0);
-
-    while (!fib_heap.empty()) {
-        FibNode* min_node = fib_heap.extract_min();
-        int u = min_node->vertex;
-        ctr.pops++;
-
-        if (u == t && t != -1) {
-            delete min_node;
-            break;
-        }
-
-        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-            int v = adj.to[i];
-            int w = adj.weight[i];
-            if (dist[u] != INF && dist[u] + w < dist[v]) {
-                dist[v] = dist[u] + w;
-                parent[v] = u;
-                ctr.updates++;
-                ctr.relaxations++;
-
-                if (node_ptrs[v] == nullptr) {
-                    node_ptrs[v] = fib_heap.insert(v, dist[v]);
-                } else {
-                    fib_heap.decrease_key(node_ptrs[v], dist[v]);
-                }
-            }
-        }
-        delete min_node;
-    }
+    dijkstra_decrease_key<FibonacciHeap, FibNode>(n, s, t, adj, dist, parent,
+                                                  ctr);
 }
 
-// ===========================================================================
-// DIJKSTRA SỬ DỤNG PAIRING HEAP
-// ===========================================================================
 void dijkstra_pairing(int n, int s, int t, const CSRGraph& adj,
                       vector<int>& dist, vector<int>& parent, Counters& ctr) {
-    dist.assign(n + 1, INF);
-    parent.assign(n + 1, -1);
-    dist[s] = 0;
+    dijkstra_decrease_key<PairingHeap, PairingNode>(n, s, t, adj, dist, parent,
+                                                    ctr);
+}
 
-    PairingHeap ph;
-    vector<PairingNode*> node_ptrs(n + 1, nullptr);
+void dijkstra_relaxed(int n, int s, int t, const CSRGraph& adj,
+                      vector<int>& dist, vector<int>& parent, Counters& ctr) {
+    dijkstra_decrease_key<RelaxedHeap, RelaxedNode>(n, s, t, adj, dist, parent,
+                                                    ctr);
+}
 
-    node_ptrs[s] = ph.insert(s, 0);
+// ===========================================================================
+// DIJKSTRA SỬ DỤNG HOLLOW HEAP
+// decrease_key trả về handle MỚI -> phải gán lại handle[v].
+// (Bản cũ gán handle[v] = find_min(), tức là node GỐC của heap -> các lần
+//  decrease_key sau sửa nhầm key của đỉnh khác và gây use-after-free.)
+// ===========================================================================
+void dijkstra_hollow(int n, int s, int t, const CSRGraph& adj,
+                     vector<int>& dist, vector<int>& parent, Counters& ctr) {
+    init_sssp(n, s, dist, parent);
 
-    while (!ph.empty()) {
-        PairingNode* min_node = ph.extract_min();
-        int u = min_node->vertex;
+    HollowHeap hh;
+    vector<HollowNode*> handle(n + 1, nullptr);
+    vector<char> done(n + 1, 0);
+    handle[s] = hh.insert(s, 0);
+
+    while (!hh.empty()) {
+        int u = hh.extract_min().second;
+        handle[u] = nullptr;
+        done[u] = 1;
         ctr.pops++;
 
-        if (u == t && t != -1) {
-            delete min_node;
-            break;
-        }
+        if (u == t) break;
 
         for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
             int v = adj.to[i];
-            int w = adj.weight[i];
-            if (dist[u] != INF && dist[u] + w < dist[v]) {
-                dist[v] = dist[u] + w;
-                parent[v] = u;
-                ctr.updates++;
-                ctr.relaxations++;
-
-                if (node_ptrs[v] == nullptr) {
-                    node_ptrs[v] = ph.insert(v, dist[v]);
-                } else {
-                    ph.decrease_key(node_ptrs[v], dist[v]);
-                }
+            if (done[v]) continue;
+            if (noi_long(u, v, adj.weight[i], dist, parent, ctr)) {
+                if (handle[v] == nullptr)
+                    handle[v] = hh.insert(v, dist[v]);
+                else
+                    handle[v] = hh.decrease_key(handle[v], dist[v]);
             }
         }
-        delete min_node;
     }
 }
 
 // ===========================================================================
-// DIJKSTRA SỬ DỤNG RADIX HEAP
+// DIJKSTRA SỬ DỤNG RADIX HEAP (LAZY DELETION)
 // ===========================================================================
 void dijkstra_radix(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
                     vector<int>& parent, Counters& ctr) {
-    dist.assign(n + 1, INF);
-    parent.assign(n + 1, -1);
-    dist[s] = 0;
+    init_sssp(n, s, dist, parent);
 
     RadixHeap rh;
     rh.insert(s, 0);
@@ -161,128 +216,33 @@ void dijkstra_radix(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
         int u = top.second;
         ctr.pops++;
 
-        if (u == t && t != -1) break;
         if (d > dist[u]) continue;
+        if (u == t) break;
 
         for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
             int v = adj.to[i];
-            int w = adj.weight[i];
-            if (noi_long(u, v, w, dist, parent, ctr)) {
+            if (noi_long(u, v, adj.weight[i], dist, parent, ctr))
                 rh.insert(v, dist[v]);
-            }
         }
     }
 }
 
 // ===========================================================================
-// DIJKSTRA SỬ DỤNG HOLLOW HEAP
-// ===========================================================================
-void dijkstra_hollow(int n, int s, int t, const CSRGraph& adj,
-                     vector<int>& dist, vector<int>& parent, Counters& ctr) {
-    dist.assign(n + 1, INF);
-    parent.assign(n + 1, -1);
-    dist[s] = 0;
-
-    HollowHeap hh;
-    vector<HollowNode*> node_ptrs(n + 1, nullptr);
-
-    node_ptrs[s] = hh.insert(s, 0);
-
-    while (!hh.empty()) {
-        HollowNode* min_node = hh.extract_min();
-        int u = min_node->vertex;
-        ctr.pops++;
-
-        if (u == t && t != -1) {
-            delete min_node;
-            break;
-        }
-
-        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-            int v = adj.to[i];
-            int w = adj.weight[i];
-            if (dist[u] != INF && dist[u] + w < dist[v]) {
-                dist[v] = dist[u] + w;
-                parent[v] = u;
-                ctr.updates++;
-                ctr.relaxations++;
-
-                if (node_ptrs[v] == nullptr) {
-                    node_ptrs[v] = hh.insert(v, dist[v]);
-                } else {
-                    hh.decrease_key(node_ptrs[v], dist[v]);
-                    // Hollow Heap tạo node mới, cập nhật lại con trỏ
-                    node_ptrs[v] = hh.find_min();
-                }
-            }
-        }
-        delete min_node;
-    }
-}
-
-// ===========================================================================
-// DIJKSTRA SỬ DỤNG RELAXED HEAP
-// ===========================================================================
-void dijkstra_relaxed(int n, int s, int t, const CSRGraph& adj,
-                      vector<int>& dist, vector<int>& parent, Counters& ctr) {
-    dist.assign(n + 1, INF);
-    parent.assign(n + 1, -1);
-    dist[s] = 0;
-
-    RelaxedHeap rh;
-    vector<RelaxedNode*> node_ptrs(n + 1, nullptr);
-
-    node_ptrs[s] = rh.insert(s, 0);
-
-    while (!rh.empty()) {
-        RelaxedNode* min_node = rh.extract_min();
-        int u = min_node->vertex;
-        ctr.pops++;
-
-        if (u == t && t != -1) {
-            delete min_node;
-            break;
-        }
-
-        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-            int v = adj.to[i];
-            int w = adj.weight[i];
-            if (dist[u] != INF && dist[u] + w < dist[v]) {
-                dist[v] = dist[u] + w;
-                parent[v] = u;
-                ctr.updates++;
-                ctr.relaxations++;
-
-                if (node_ptrs[v] == nullptr) {
-                    node_ptrs[v] = rh.insert(v, dist[v]);
-                } else {
-                    rh.decrease_key(node_ptrs[v], dist[v]);
-                }
-            }
-        }
-        delete min_node;
-    }
-}
-
-// ===========================================================================
-// DIAL'S ALGORITHM (CIRCULAR BUCKET QUEUE)
+// DIAL'S ALGORITHM (CIRCULAR BUCKET QUEUE, C + 1 bucket)
 // ===========================================================================
 void dijkstra_dial(int n, int s, int t, const CSRGraph& adj, int max_weight,
                    vector<int>& dist, vector<int>& parent, Counters& ctr) {
-    dist.assign(n + 1, INF);
-    parent.assign(n + 1, -1);
-    dist[s] = 0;
+    init_sssp(n, s, dist, parent);
 
     int C = max(1, max_weight);
     vector<vector<int>> buckets(C + 1);
     buckets[0].push_back(s);
 
     int d_min = 0;
-    int total_elements = 1;
+    long long total_elements = 1;
 
     while (total_elements > 0) {
         int bucket_idx = d_min % (C + 1);
-
         if (buckets[bucket_idx].empty()) {
             d_min++;
             continue;
@@ -293,16 +253,12 @@ void dijkstra_dial(int n, int s, int t, const CSRGraph& adj, int max_weight,
         total_elements--;
         ctr.pops++;
 
-        if (u == t && t != -1) return;
-
-        if (d_min > dist[u]) continue;
+        if (d_min > dist[u]) continue;  // bản ghi cũ
+        if (u == t) return;
 
         for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-            int v = adj.to[i], w = adj.weight[i];
-            if (dist[u] != INF && dist[u] + w < dist[v]) {
-                dist[v] = dist[u] + w;
-                parent[v] = u;
-                ctr.updates++;
+            int v = adj.to[i];
+            if (noi_long(u, v, adj.weight[i], dist, parent, ctr)) {
                 buckets[dist[v] % (C + 1)].push_back(v);
                 total_elements++;
             }
@@ -311,7 +267,8 @@ void dijkstra_dial(int n, int s, int t, const CSRGraph& adj, int max_weight,
 }
 
 // ===========================================================================
-// BIDIRECTIONAL DIJKSTRA (TÌM KIẾM 2 CHIỀU)
+// BIDIRECTIONAL DIJKSTRA (TÌM KIẾM 2 PHÍA, chạy xen kẽ trên 1 luồng)
+// Điều kiện dừng: top_s + top_t >= best (đúng cho trọng số không âm).
 // ===========================================================================
 vector<int> bidirectional_dijkstra(int n, int s, int t, const CSRGraph& adj,
                                    int& total_weight) {
@@ -322,89 +279,72 @@ vector<int> bidirectional_dijkstra(int n, int s, int t, const CSRGraph& adj,
     vector<int> dist_s(n + 1, INF), dist_t(n + 1, INF);
     vector<int> parent_s(n + 1, -1), parent_t(n + 1, -1);
 
-    priority_queue<pair<int, int>, vector<pair<int, int>>,
-                   greater<pair<int, int>>>
-        pq_s, pq_t;
+    typedef priority_queue<pair<int, int>, vector<pair<int, int>>,
+                           greater<pair<int, int>>>
+        PQ;
+    PQ pq_s, pq_t;
     dist_s[s] = 0;
     pq_s.push({0, s});
     dist_t[t] = 0;
     pq_t.push({0, t});
-    int best_dist = INF, meet_node = -1;
+    long long best_dist = INF;
+    int meet_node = -1;
 
-    while (!pq_s.empty() && !pq_t.empty()) {
-        if (pq_s.top().first + pq_t.top().first >= best_dist) break;
-
-        if (pq_s.top().first <= pq_t.top().first) {
-            int d = pq_s.top().first, u = pq_s.top().second;
-            pq_s.pop();
-            if (d > dist_s[u]) continue;
-            for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-                int v = adj.to[i], w = adj.weight[i];
-                if (dist_s[u] != INF && dist_s[u] + w < dist_s[v]) {
-                    dist_s[v] = dist_s[u] + w;
-                    parent_s[v] = u;
-                    pq_s.push({dist_s[v], v});
-                    if (dist_s[v] + dist_t[v] < best_dist) {
-                        best_dist = dist_s[v] + dist_t[v];
-                        meet_node = v;
-                    }
-                }
+    auto expand = [&](PQ& pq, vector<int>& dist_me, vector<int>& parent_me,
+                      const vector<int>& dist_other) {
+        int d = pq.top().first, u = pq.top().second;
+        pq.pop();
+        if (d > dist_me[u]) return;
+        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
+            int v = adj.to[i], w = adj.weight[i];
+            if (dist_me[u] + w < dist_me[v]) {
+                dist_me[v] = dist_me[u] + w;
+                parent_me[v] = u;
+                pq.push({dist_me[v], v});
             }
-        } else {
-            int d = pq_t.top().first, u = pq_t.top().second;
-            pq_t.pop();
-            if (d > dist_t[u]) continue;
-            for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-                int v = adj.to[i], w = adj.weight[i];
-                if (dist_t[u] != INF && dist_t[u] + w < dist_t[v]) {
-                    dist_t[v] = dist_t[u] + w;
-                    parent_t[v] = u;
-                    pq_t.push({dist_t[v], v});
-                    if (dist_s[v] + dist_t[v] < best_dist) {
-                        best_dist = dist_s[v] + dist_t[v];
-                        meet_node = v;
-                    }
-                }
+            if (dist_other[v] != INF &&
+                (long long)dist_me[v] + dist_other[v] < best_dist) {
+                best_dist = (long long)dist_me[v] + dist_other[v];
+                meet_node = v;
             }
         }
+    };
+
+    while (!pq_s.empty() && !pq_t.empty()) {
+        if ((long long)pq_s.top().first + pq_t.top().first >= best_dist) break;
+        if (pq_s.top().first <= pq_t.top().first)
+            expand(pq_s, dist_s, parent_s, dist_t);
+        else
+            expand(pq_t, dist_t, parent_t, dist_s);
     }
 
     if (meet_node == -1) {
         total_weight = -1;
         return {};
     }
-    total_weight = best_dist;
+    total_weight = (int)best_dist;
 
     vector<int> path;
-    int curr = meet_node;
-    while (curr != -1) {
+    for (int curr = meet_node; curr != -1; curr = parent_s[curr])
         path.push_back(curr);
-        if (curr == s) break;
-        curr = parent_s[curr];
-    }
     reverse(path.begin(), path.end());
-
-    curr = parent_t[meet_node];
-    while (curr != -1) {
+    for (int curr = parent_t[meet_node]; curr != -1; curr = parent_t[curr])
         path.push_back(curr);
-        if (curr == t) break;
-        curr = parent_t[curr];
-    }
     return path;
 }
 
 // ===========================================================================
-// HÀM HEURISTIC CHO A*
+// A* ALGORITHM
+// Đồ thị đầu vào không có toạ độ nên không có heuristic chấp nhận được nào
+// tốt hơn h = 0; khi đó A* tương đương Dijkstra có thoát sớm. Hàm heuristic
+// được tách riêng để dễ thay thế khi có dữ liệu toạ độ.
 // ===========================================================================
-int heuristic(int u, int t) {
+static int heuristic(int u, int t) {
     (void)u;
     (void)t;
     return 0;
 }
 
-// ===========================================================================
-// A* ALGORITHM (TÌM KIẾM CÓ ĐỊNH HƯỚNG)
-// ===========================================================================
 vector<int> a_star(int n, int s, int t, const CSRGraph& adj,
                    int& total_weight) {
     vector<int> dist(n + 1, INF), parent(n + 1, -1);
@@ -413,24 +353,24 @@ vector<int> a_star(int n, int s, int t, const CSRGraph& adj,
     priority_queue<pair<int, int>, vector<pair<int, int>>,
                    greater<pair<int, int>>>
         pq;
-    pq.push({0, s});
+    pq.push({heuristic(s, t), s});
 
     while (!pq.empty()) {
         int f = pq.top().first;
         int u = pq.top().second;
         pq.pop();
 
+        // So sánh g = f - h với dist[u] (bản cũ so f với dist[u], chỉ đúng
+        // khi h = 0).
+        if (f - heuristic(u, t) > dist[u]) continue;
         if (u == t) break;
-
-        if (f > dist[u]) continue;
 
         for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
             int v = adj.to[i], w = adj.weight[i];
-            if (dist[u] != INF && dist[u] + w < dist[v]) {
+            if (dist[u] + w < dist[v]) {
                 dist[v] = dist[u] + w;
                 parent[v] = u;
-                int h = heuristic(v, t);
-                pq.push({dist[v] + h, v});
+                pq.push({dist[v] + heuristic(v, t), v});
             }
         }
     }
@@ -451,9 +391,57 @@ vector<int> truy_vet(int s, int t, const vector<int>& dist,
         if (curr == s) break;
         curr = parent[curr];
     }
-
     if (curr != s) return {};
-
     reverse(path.begin(), path.end());
     return path;
+}
+
+// ===========================================================================
+// REGISTRY
+// ===========================================================================
+const vector<string>& algorithm_names() {
+    static const vector<string> names = {"csr",     "fib",   "dial",
+                                         "bidirectional", "astar", "pairing",
+                                         "radix",   "hollow", "relaxed"};
+    return names;
+}
+
+PathResult run_algorithm(const string& name, int n, int s, int t,
+                         const CSRGraph& adj) {
+    if (s < 1 || s > n || t < 1 || t > n)
+        throw invalid_argument("Dinh nguon/dich nam ngoai khoang [1, n]");
+    if ((int)adj.offset.size() != n + 2)
+        throw invalid_argument("CSRGraph khong khop voi n");
+
+    PathResult r;
+    if (name == "bidirectional") {
+        r.path = bidirectional_dijkstra(n, s, t, adj, r.total);
+        return r;
+    }
+    if (name == "astar") {
+        r.path = a_star(n, s, t, adj, r.total);
+        return r;
+    }
+
+    vector<int> dist, parent;
+    if (name == "csr")
+        dijkstra_csr(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "fib")
+        dijkstra_fib(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "dial")
+        dijkstra_dial(n, s, t, adj, max_edge_weight(adj), dist, parent, r.ctr);
+    else if (name == "pairing")
+        dijkstra_pairing(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "radix")
+        dijkstra_radix(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "hollow")
+        dijkstra_hollow(n, s, t, adj, dist, parent, r.ctr);
+    else if (name == "relaxed")
+        dijkstra_relaxed(n, s, t, adj, dist, parent, r.ctr);
+    else
+        throw invalid_argument("Thuat toan khong ton tai: " + name);
+
+    r.total = (dist[t] == INF) ? -1 : dist[t];
+    r.path = truy_vet(s, t, dist, parent);
+    return r;
 }

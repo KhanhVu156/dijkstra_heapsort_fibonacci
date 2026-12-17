@@ -1,7 +1,12 @@
 build/
+build-*/
+cmake-build-*/
 __pycache__/
 *.pyd
+*.so
 *.dll
 *.exe
 *.o
 .vscode/
+.idea/
+figs/

@@ -51,10 +51,13 @@ class FibonacciHeap {
    public:
     FibonacciHeap();
     ~FibonacciHeap();
+    FibonacciHeap(const FibonacciHeap&) = delete;
+    FibonacciHeap& operator=(const FibonacciHeap&) = delete;
 
     bool empty() const;
     FibNode* insert(int vertex, int key);
     FibNode* find_min() const;
+    // Trả về node đã tách khỏi heap; người gọi chịu trách nhiệm delete.
     FibNode* extract_min();
     void decrease_key(FibNode* x, int new_key);
 };

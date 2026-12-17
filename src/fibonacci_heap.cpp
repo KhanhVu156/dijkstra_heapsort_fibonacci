@@ -82,15 +82,18 @@ FibNode* FibonacciHeap::extract_min() {
                 curr = curr->right;
             } while (curr != child);
 
-            // Nối danh sách con vào root list
+            // Nối danh sách con vào root list (ngay sau z).
+            // LƯU Ý: phải đọc last_child TRƯỚC khi ghi đè child->left, nếu
+            // không last_child sẽ chính là z và toàn bộ danh sách con bị mất
+            // khỏi root list (lỗi use-after-free / mất đỉnh ở phiên bản cũ).
             FibNode* z_right = z->right;
+            FibNode* last_child = child->left;
             z->right = child;
             child->left = z;
-
-            // Tìm node cuối của danh sách con để nối với z_right
-            FibNode* last_child = child->left;
             last_child->right = z_right;
             z_right->left = last_child;
+            z->child = nullptr;
+            z->degree = 0;
         }
 
         // Xóa z khỏi root list
