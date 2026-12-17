@@ -3,9 +3,10 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <deque>
 #include <utility>
 #include <vector>
+
+#include "node_pool.h"
 
 // ===========================================================================
 // 1. PAIRING HEAP (HEAP ĐÔI)
@@ -15,8 +16,13 @@
  * Fibonacci Heap nhưng có hiệu năng thực tế rất tốt. Phép hợp nhất (merge)
  * chỉ tốn O(1). Thao tác extract_min sử dụng kỹ thuật "two-pass merge".
  *
- * Quy ước bộ nhớ: extract_min() trả về node đã tách khỏi heap, người gọi chịu
- * trách nhiệm delete node đó. Các node còn lại được giải phóng ở destructor.
+ * API THỐNG NHẤT cho mọi heap dạng node (Fibonacci, Pairing, Hollow,
+ * Relaxed) — để Dijkstra và unit test dùng chung một khuôn:
+ *   Node* insert(vertex, key)
+ *   std::pair<int,int> extract_min()        // (key, vertex), ném nếu rỗng
+ *   Node* decrease_key(Node* handle, key)   // trả về handle (có thể mới)
+ * Mọi node được cấp phát từ NodePool (node_pool.h) — cùng một chiến lược cấp
+ * phát cho mọi heap để phép so sánh hiệu năng công bằng.
  */
 struct PairingNode {
     int vertex;
@@ -32,19 +38,23 @@ struct PairingNode {
 class PairingHeap {
    private:
     PairingNode* root;
+    int count;
+    NodePool<PairingNode> pool;
+    std::vector<PairingNode*> pair_buffer;  // tái sử dụng giữa các lần pop
     PairingNode* merge(PairingNode* a, PairingNode* b);
 
    public:
     PairingHeap();
-    ~PairingHeap();
     PairingHeap(const PairingHeap&) = delete;
     PairingHeap& operator=(const PairingHeap&) = delete;
 
     bool empty() const;
+    int size() const { return count; }
     PairingNode* insert(int vertex, int key);
     PairingNode* find_min() const;
-    PairingNode* extract_min();
-    void decrease_key(PairingNode* x, int new_key);
+    std::pair<int, int> extract_min();
+    PairingNode* decrease_key(PairingNode* x, int new_key);
+    std::size_t bytes_reserved() const { return pool.bytes_reserved(); }
 };
 
 // ===========================================================================
@@ -88,9 +98,9 @@ class RadixHeap {
  * Độ phức tạp (amortized): insert/decrease_key/meld O(1), extract_min
  * O(log n).
  *
- * Quản lý bộ nhớ: mọi node được cấp phát trong một std::deque (memory pool)
- * thuộc về heap và được giải phóng cùng lúc ở destructor. Nhờ vậy không có
- * use-after-free dù node rỗng có thể có hai cha.
+ * Quản lý bộ nhớ: node cấp phát từ NodePool (giống các heap khác). Một node
+ * chỉ được trả về pool khi nó bị "destroy" trong extract_min — lúc đó không
+ * còn cha nào trỏ tới nó.
  *
  * Handle: insert() và decrease_key() trả về con trỏ đến node đang giữ item.
  * Sau decrease_key() handle CŨ không còn hợp lệ, phải dùng handle mới.
@@ -117,7 +127,7 @@ struct HollowNode {
 class HollowHeap {
    private:
     HollowNode* root;
-    std::deque<HollowNode> pool;
+    NodePool<HollowNode> pool;
     std::vector<HollowNode*> rank_table;
     int count;
 
@@ -141,6 +151,7 @@ class HollowHeap {
     // Trả về handle MỚI của item. Nếu new_key >= key hiện tại thì không đổi
     // gì và trả lại chính x.
     HollowNode* decrease_key(HollowNode* x, int new_key);
+    std::size_t bytes_reserved() const { return pool.bytes_reserved(); }
 };
 
 // ===========================================================================
@@ -178,23 +189,25 @@ struct RelaxedNode {
 class RelaxedHeap {
    private:
     std::vector<RelaxedNode*> roots;
+    std::vector<RelaxedNode*> rank_table;  // tái sử dụng giữa các lần pop
     RelaxedNode* min_node;
+    int count;
+    NodePool<RelaxedNode> pool;
     void link(RelaxedNode* y, RelaxedNode* x);  // y làm con của x
     void consolidate();
-    static void destroy(RelaxedNode* n);
 
    public:
     RelaxedHeap();
-    ~RelaxedHeap();
     RelaxedHeap(const RelaxedHeap&) = delete;
     RelaxedHeap& operator=(const RelaxedHeap&) = delete;
 
     bool empty() const;
+    int size() const { return count; }
     RelaxedNode* insert(int vertex, int key);
     RelaxedNode* find_min() const;
-    // Trả về node đã tách; người gọi chịu trách nhiệm delete.
-    RelaxedNode* extract_min();
-    void decrease_key(RelaxedNode* x, int new_key);
+    std::pair<int, int> extract_min();
+    RelaxedNode* decrease_key(RelaxedNode* x, int new_key);
+    std::size_t bytes_reserved() const { return pool.bytes_reserved(); }
 };
 
 #endif  // ADVANCED_HEAPS_H

@@ -27,7 +27,7 @@ cho các biến thể chính.
 | `csr` | Binary min-heap tự chế, lazy deletion | O((V+E) log V) | Mặc định |
 | `fib` | Fibonacci Heap (CLRS) | O(E + V log V) amortized | decrease_key O(1) amortized |
 | `pairing` | Pairing Heap (two-pass) | O(E log V) (thực tế rất nhanh) | |
-| `hollow` | Hollow Heap (Hansen et al. 2015) | O(E + V log V) amortized | DAG, node rỗng, memory pool |
+| `hollow` | Hollow Heap (Hansen et al. 2015) | O(E + V log V) amortized | DAG, node rỗng |
 | `relaxed` | Heap liên kết theo rank, cắt O(1) | | Biến thể **đơn giản hoá** của Relaxed Heap |
 | `radix` | Radix Heap (monotone) | O(E + V log C) | Trọng số nguyên không âm |
 | `dial` | Bucket queue vòng (C+1 bucket) | O(E + V·C) | Tốt khi trọng số nhỏ |
@@ -38,6 +38,15 @@ cho các biến thể chính.
 Max-heap 1-based, xây heap O(n), sắp xếp tại chỗ O(n log n) và bộ nhớ phụ O(1).
 `day_xuong` dùng kỹ thuật "tạo hố" (hole technique): thay ba phép gán của một
 lần swap bằng một phép gán ở mỗi tầng.
+
+### So sánh công bằng giữa các heap
+Bốn heap dạng node (`fib`, `pairing`, `hollow`, `relaxed`) có **cùng API**
+(`insert`, `extract_min() -> (key, vertex)`, `decrease_key() -> handle`), chạy
+qua **cùng một hàm Dijkstra** (template) và cấp phát node từ **cùng một
+`NodePool`** ([src/node_pool.h](src/node_pool.h)). Không heap nào cấp phát động
+trong `extract_min`. Nhờ vậy chênh lệch thời gian phản ánh cấu trúc dữ liệu, không
+phản ánh bộ cấp phát. Khi build với ASan, pool đánh dấu (poison) các slot đã
+giải phóng nên lỗi use-after-free vẫn bị phát hiện.
 
 ### Kỹ thuật hiệu năng
 - **CSR (Compressed Sparse Row):** đồ thị lưu trong 3 mảng liên tục, duyệt kề tuần tự nên thân thiện với cache.
@@ -53,6 +62,7 @@ lần swap bằng một phép gán ở mỗi tầng.
 │   ├── dijkstra.h / .cpp       # CSR, MinHeap, FastScanner, 9 thuật toán, registry run_algorithm()
 │   ├── fibonacci_heap.h / .cpp # Fibonacci Heap
 │   ├── advanced_heaps.h / .cpp # Pairing, Radix, Hollow, Relaxed Heap
+│   ├── node_pool.h             # Bộ cấp phát node dùng chung cho mọi heap dạng node
 │   ├── heapsort.cpp            # Heapsort (hole technique)
 │   └── main.cpp                # CLI (mode 1-5)
 ├── bindings/pybind_wrapper.cpp # Module Python dijkstra_cpp

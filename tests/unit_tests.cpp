@@ -14,6 +14,7 @@
 #include "advanced_heaps.h"
 #include "dijkstra.h"
 #include "fibonacci_heap.h"
+#include "node_pool.h"
 
 using namespace std;
 
@@ -84,68 +85,16 @@ static bool valid_path(const vector<int>& path, int s, int t, int total,
 }
 
 // ---------------------------------------------------------------------------
-// Kiểm thử ngẫu nhiên các heap có decrease_key so với std::multiset
+// Kiểm thử ngẫu nhiên mọi heap dạng node (API thống nhất) so với std::multiset.
+// Handle luôn được gán lại từ decrease_key (Hollow Heap đổi handle).
 // ---------------------------------------------------------------------------
 template <typename Heap, typename Node>
-static void test_node_heap(const string& name, bool caller_deletes) {
-    mt19937 rng(12345);
-    for (int round = 0; round < 200; ++round) {
+static void test_node_heap(const string& name, unsigned seed) {
+    mt19937 rng(seed);
+    for (int round = 0; round < 300; ++round) {
         Heap h;
         multiset<pair<int, int>> ref;  // (key, id)
         vector<Node*> handle;
-        vector<int> key;
-        vector<char> alive;
-        int ops = 50 + rng() % 400;
-        for (int op = 0; op < ops; ++op) {
-            int r = rng() % 10;
-            if (r < 4 || ref.empty()) {
-                int id = (int)handle.size(), k = rng() % 1000;
-                handle.push_back(h.insert(id, k));
-                key.push_back(k);
-                alive.push_back(1);
-                ref.insert({k, id});
-            } else if (r < 7) {
-                // decrease_key một phần tử còn sống ngẫu nhiên
-                int id = rng() % handle.size();
-                if (!alive[id]) continue;
-                int nk = key[id] - (int)(rng() % 50);
-                ref.erase({key[id], id});
-                key[id] = nk;
-                ref.insert({nk, id});
-                h.decrease_key(handle[id], nk);
-            } else {
-                Node* x = h.extract_min();
-                CHECK(x != nullptr);
-                if (!x) break;
-                CHECK(x->key == ref.begin()->first);
-                CHECK(key[x->vertex] == x->key);
-                ref.erase({x->key, x->vertex});
-                alive[x->vertex] = 0;
-                if (caller_deletes) delete x;
-            }
-            CHECK(h.empty() == ref.empty());
-        }
-        // Rút hết: phải ra đúng thứ tự không giảm
-        int last = -1000000000;
-        while (!h.empty()) {
-            Node* x = h.extract_min();
-            CHECK(x->key >= last);
-            CHECK(x->key == ref.begin()->first);
-            last = x->key;
-            ref.erase({x->key, x->vertex});
-            if (caller_deletes) delete x;
-        }
-        CHECK(ref.empty());
-    }
-    cout << "[heap] " << name << " done\n";
-}
-
-static void test_hollow_heap() {
-    mt19937 rng(777);
-    for (int round = 0; round < 300; ++round) {
-        HollowHeap h;
-        multiset<pair<int, int>> ref;
-        vector<HollowNode*> handle;
         vector<int> key;
         vector<char> alive;
         int ops = 50 + rng() % 500;
@@ -160,7 +109,8 @@ static void test_hollow_heap() {
             } else if (r < 7) {
                 int id = rng() % handle.size();
                 if (!alive[id]) continue;
-                int nk = key[id] - 1 - (int)(rng() % 50);
+                // Gồm cả trường hợp key không đổi (delta = 0)
+                int nk = key[id] - (int)(rng() % 50);
                 ref.erase({key[id], id});
                 key[id] = nk;
                 ref.insert({nk, id});
@@ -172,26 +122,61 @@ static void test_hollow_heap() {
                 CHECK(alive[kv.second]);
                 ref.erase({kv.first, kv.second});
                 alive[kv.second] = 0;
+                handle[kv.second] = nullptr;
             }
             CHECK(h.empty() == ref.empty());
             CHECK(h.size() == (int)ref.size());
         }
+        // Rút hết: phải ra đúng thứ tự không giảm
+        int last = -1000000000;
         while (!h.empty()) {
             auto kv = h.extract_min();
+            CHECK(kv.first >= last);
             CHECK(kv.first == ref.begin()->first);
+            last = kv.first;
             ref.erase({kv.first, kv.second});
         }
         CHECK(ref.empty());
     }
     bool threw = false;
     try {
-        HollowHeap e;
+        Heap e;
         e.extract_min();
     } catch (const out_of_range&) {
         threw = true;
     }
     CHECK(threw);
-    cout << "[heap] hollow done\n";
+    cout << "[heap] " << name << " done\n";
+}
+
+// NodePool: tái sử dụng slot đã giải phóng, không xin thêm bộ nhớ.
+static void test_node_pool() {
+    struct N {
+        int a, b;
+        N* p;
+        N(int x, int y) : a(x), b(y), p(nullptr) {}
+    };
+    NodePool<N> pool;
+    vector<N*> v;
+    for (int i = 0; i < 1000; ++i) v.push_back(pool.create(i, -i));
+    size_t cap = pool.capacity();
+    CHECK(pool.live_nodes() == 1000);
+    for (int i = 0; i < 1000; ++i) CHECK(v[i]->a == i && v[i]->b == -i);
+    for (N* p : v) pool.destroy(p);
+    CHECK(pool.live_nodes() == 0);
+    for (int i = 0; i < 1000; ++i) pool.create(i, i);
+    CHECK(pool.capacity() == cap);
+    CHECK(pool.peak_nodes() == 1000);
+
+    // Heap tái sử dụng slot: chuỗi insert/extract xen kẽ với tối đa 10 phần
+    // tử sống không được làm pool phình ra.
+    PairingHeap h;
+    for (int i = 0; i < 100000; ++i) {
+        h.insert(i, i);
+        if (h.size() > 10) h.extract_min();
+    }
+    CHECK(h.bytes_reserved() <= 64 * sizeof(PairingNode) * 2);
+    cout << "[pool] NodePool done\n";
 }
 
 static void test_radix_heap() {
@@ -354,10 +339,11 @@ static void test_input_validation() {
 
 int main() {
     test_min_heap();
-    test_node_heap<FibonacciHeap, FibNode>("fibonacci", true);
-    test_node_heap<PairingHeap, PairingNode>("pairing", true);
-    test_node_heap<RelaxedHeap, RelaxedNode>("relaxed", true);
-    test_hollow_heap();
+    test_node_pool();
+    test_node_heap<FibonacciHeap, FibNode>("fibonacci", 12345);
+    test_node_heap<PairingHeap, PairingNode>("pairing", 23456);
+    test_node_heap<HollowHeap, HollowNode>("hollow", 34567);
+    test_node_heap<RelaxedHeap, RelaxedNode>("relaxed", 45678);
     test_radix_heap();
     test_heapsort();
     test_input_validation();

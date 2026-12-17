@@ -3,7 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
+
+#include "node_pool.h"
 
 // ===========================================================================
 // CẤU TRÚC NODE CỦA FIBONACCI HEAP
@@ -42,6 +45,9 @@ class FibonacciHeap {
    private:
     FibNode* min_node;
     int num_nodes;
+    NodePool<FibNode> pool;  // bộ cấp phát dùng chung (xem node_pool.h)
+    std::vector<FibNode*> degree_table;  // tái sử dụng giữa các lần consolidate
+    std::vector<FibNode*> root_buffer;
 
     void consolidate();
     void cut(FibNode* x, FibNode* y);
@@ -50,16 +56,19 @@ class FibonacciHeap {
 
    public:
     FibonacciHeap();
-    ~FibonacciHeap();
     FibonacciHeap(const FibonacciHeap&) = delete;
     FibonacciHeap& operator=(const FibonacciHeap&) = delete;
 
     bool empty() const;
+    int size() const { return num_nodes; }
     FibNode* insert(int vertex, int key);
     FibNode* find_min() const;
-    // Trả về node đã tách khỏi heap; người gọi chịu trách nhiệm delete.
-    FibNode* extract_min();
-    void decrease_key(FibNode* x, int new_key);
+    // Trả về (key, vertex) và giải phóng node về pool. Heap rỗng: ném
+    // std::out_of_range.
+    std::pair<int, int> extract_min();
+    // Trả về handle của item (với Fibonacci chính là x).
+    FibNode* decrease_key(FibNode* x, int new_key);
+    std::size_t bytes_reserved() const { return pool.bytes_reserved(); }
 };
 
 #endif  // FIBONACCI_HEAP_H

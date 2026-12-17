@@ -35,7 +35,7 @@ kiểm chứng tự động cho mã mới, không build với sanitizer và khô
   1. `dijkstra_hollow` gán `node_ptrs[v] = hh.find_min()` sau `decrease_key`. `find_min()` trả về **gốc của heap**, không phải node mới của `v`, nên các lần `decrease_key` sau sửa nhầm key của một đỉnh khác.
   2. `decrease_key` giữ node rỗng trong cấu trúc nhưng không có extra parent (`ep`), và `extract_min` không xử lý node rỗng có hai cha theo đúng bài báo.
   3. Dijkstra `delete` node vừa lấy ra trong khi node đó vẫn còn được tham chiếu từ một node cha khác trong DAG.
-- **Sửa:** cài lại Hollow Heap theo đúng bản "two-parent" của Hansen–Kaplan–Tarjan–Zwick (2015), có ranked/unranked links. `decrease_key` trả về handle mới. Bộ nhớ được quản lý bằng memory pool (`std::deque`), nên không còn `delete` thủ công.
+- **Sửa:** cài lại Hollow Heap theo đúng bản "two-parent" của Hansen–Kaplan–Tarjan–Zwick (2015), có ranked/unranked links. `decrease_key` trả về handle mới. Bộ nhớ được quản lý bằng `NodePool` dùng chung (xem mục 9).
 
 ### 2.3 Radix Heap: bucket 0 chứa cả key khác `last` → lấy ra sai thứ tự
 - **Root cause:** chỉ số bucket được tính bằng `31 - clz(key ^ last)`, cho kết quả 0 cả khi key khác `last` ở bit 0. Bucket 0 phải chỉ chứa key **bằng** `last`. Ví dụ: chèn 0 rồi chèn 1, `extract_min()` trả về 1 trước 0.
@@ -124,3 +124,37 @@ khớp với nghiên cứu thực nghiệm của Larkin, Sen & Tarjan (2014), "A
 - Workflow CI (`.github/workflows/ci.yml`) build trên Linux, Windows và macOS, nhưng mới chỉ được kiểm tra thực tế trên Linux.
 - A\* cần dữ liệu toạ độ để có heuristic thực sự hữu ích.
 - Trọng số kiểu `int` với `INF = 1e9`. Muốn hỗ trợ trọng số lớn hơn thì cần chuyển sang `int64_t`.
+
+---
+
+## 9. Bổ sung: loại bỏ yếu tố gây nhiễu do bộ cấp phát bộ nhớ
+
+**Vấn đề:** ở bản sửa trước, Hollow Heap dùng memory pool, còn Fibonacci,
+Pairing và Relaxed gọi `new`/`delete` cho từng node và cấp phát `std::vector`
+tạm trong mỗi lần `extract_min`/`consolidate`. Khi so sánh thời gian, chênh
+lệch giữa các heap vì thế lẫn cả chi phí của `malloc`, nên kết luận "heap A nhanh
+hơn heap B" không đáng tin.
+
+**Thay đổi:**
+- `src/node_pool.h`: bộ cấp phát dùng chung, gồm chunk tăng dần (64 → 64K slot), free-list tái sử dụng slot và trả toàn bộ bộ nhớ một lần khi huỷ. Khi build với ASan, slot đã giải phóng bị poison (đã kiểm tra: truy cập sau `destroy` bị ASan báo `use-after-poison`).
+- Cả 4 heap dạng node cấp phát từ `NodePool`. Các buffer tạm (bảng degree/rank, danh sách cặp của Pairing) là thành viên của heap và được tái sử dụng, nên không còn cấp phát động trong `extract_min`.
+- API thống nhất: `extract_min() -> (key, vertex)`, `decrease_key() -> handle`. Bốn hàm Dijkstra dùng chung một template, và unit test dùng chung một khuôn cho cả 4 heap.
+
+**Đo trước/sau** (Release, i5-12500H, ghim CPU bằng `taskset -c 2`, mỗi ô là
+median của 7 lần chạy tiến trình, mỗi lần lấy min của 5 lần lặp; dữ liệu cố
+định với seed 7):
+
+| Đồ thị | fib | pairing | hollow | relaxed | csr (đối chứng) |
+|---|---|---|---|---|---|
+| Thưa, w ≤ 10 (10k/40k) | 2739 → 2147 µs (1.28×) | 1889 → 1384 (1.36×) | 2804 → 2732 (1.03×) | 2559 → 1781 (1.44×) | 927 → 917 (1.01×) |
+| Thưa, w ≤ 1e5 (10k/40k) | 1965 → 1582 (1.24×) | 1439 → 1020 (1.41×) | 1795 → 1707 (1.05×) | 2116 → 1352 (1.57×) | 698 → 698 (1.00×) |
+| Dày (2k/400k) | 3037 → 2945 (1.03×) | 2858 → 2818 (1.01×) | 3109 → 3123 (1.00×) | 2985 → 2820 (1.06×) | 1214 → 1222 (0.99×) |
+| Lớn (200k/1M) | 128.3 → 107.6 ms (1.19×) | 114.4 → 86.2 (1.33×) | 170.1 → 158.2 (1.07×) | 132.2 → 100.4 (1.32×) | 45.2 → 45.3 (1.00×) |
+
+**Nhận xét:**
+- `csr` không bị thay đổi và giữ nguyên ở 0.99–1.01×. Đây là nhóm đối chứng, cho thấy phép đo ổn định và chênh lệch ở các heap khác là thật.
+- Thời gian của Fibonacci, Pairing và Relaxed giảm 19–57% trên đồ thị thưa. Như vậy ở bản trước, **một phần đáng kể "độ chậm" của chúng đến từ bộ cấp phát**, không đến từ cấu trúc dữ liệu.
+- **Thứ hạng thay đổi** trên đồ thị lớn: trước là pairing < fib < relaxed < hollow, sau là pairing < relaxed < fib < hollow. Đây đúng là loại kết luận sai mà yếu tố gây nhiễu có thể tạo ra.
+- Đồ thị dày gần như không đổi, vì thời gian chủ yếu nằm ở bước duyệt cạnh (400k cạnh) chứ không ở thao tác heap (2k đỉnh).
+- Hai thay đổi (pool và tái sử dụng buffer tạm) cùng nhằm loại bỏ cấp phát động trong thao tác heap. Số liệu trên **không tách riêng** đóng góp của từng thay đổi.
+- Kể cả sau khi đã cân bằng bộ cấp phát, mọi heap dạng node vẫn chậm hơn binary heap mảng (`csr`) khoảng 2–3.5 lần.

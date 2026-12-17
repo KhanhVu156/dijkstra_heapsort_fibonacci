@@ -109,8 +109,11 @@ void dijkstra_csr(int n, int s, int t, const CSRGraph& adj, vector<int>& dist,
 }
 
 // ===========================================================================
-// KHUÔN CHUNG CHO CÁC HEAP CÓ DECREASE_KEY (Fibonacci, Pairing, Relaxed)
-// Heap trả về node đã tách khỏi cấu trúc; ta delete node sau khi xử lý.
+// KHUÔN CHUNG CHO MỌI HEAP DẠNG NODE CÓ DECREASE_KEY
+// (Fibonacci, Pairing, Hollow, Relaxed). Các heap có cùng API và cùng bộ cấp
+// phát NodePool, nên chênh lệch thời gian chỉ đến từ cấu trúc dữ liệu.
+// decrease_key trả về handle — Hollow Heap tạo node mới nên handle thay đổi
+// (bản cũ gán handle = find_min(), tức node GỐC -> sửa nhầm key, UAF).
 // ===========================================================================
 template <typename Heap, typename Node>
 static void dijkstra_decrease_key(int n, int s, int t, const CSRGraph& adj,
@@ -124,9 +127,7 @@ static void dijkstra_decrease_key(int n, int s, int t, const CSRGraph& adj,
     handle[s] = heap.insert(s, 0);
 
     while (!heap.empty()) {
-        Node* min_node = heap.extract_min();
-        int u = min_node->vertex;
-        delete min_node;
+        int u = heap.extract_min().second;
         handle[u] = nullptr;
         done[u] = 1;
         ctr.pops++;
@@ -140,7 +141,7 @@ static void dijkstra_decrease_key(int n, int s, int t, const CSRGraph& adj,
                 if (handle[v] == nullptr)
                     handle[v] = heap.insert(v, dist[v]);
                 else
-                    heap.decrease_key(handle[v], dist[v]);
+                    handle[v] = heap.decrease_key(handle[v], dist[v]);
             }
         }
     }
@@ -158,46 +159,16 @@ void dijkstra_pairing(int n, int s, int t, const CSRGraph& adj,
                                                     ctr);
 }
 
+void dijkstra_hollow(int n, int s, int t, const CSRGraph& adj,
+                     vector<int>& dist, vector<int>& parent, Counters& ctr) {
+    dijkstra_decrease_key<HollowHeap, HollowNode>(n, s, t, adj, dist, parent,
+                                                  ctr);
+}
+
 void dijkstra_relaxed(int n, int s, int t, const CSRGraph& adj,
                       vector<int>& dist, vector<int>& parent, Counters& ctr) {
     dijkstra_decrease_key<RelaxedHeap, RelaxedNode>(n, s, t, adj, dist, parent,
                                                     ctr);
-}
-
-// ===========================================================================
-// DIJKSTRA SỬ DỤNG HOLLOW HEAP
-// decrease_key trả về handle MỚI -> phải gán lại handle[v].
-// (Bản cũ gán handle[v] = find_min(), tức là node GỐC của heap -> các lần
-//  decrease_key sau sửa nhầm key của đỉnh khác và gây use-after-free.)
-// ===========================================================================
-void dijkstra_hollow(int n, int s, int t, const CSRGraph& adj,
-                     vector<int>& dist, vector<int>& parent, Counters& ctr) {
-    init_sssp(n, s, dist, parent);
-
-    HollowHeap hh;
-    vector<HollowNode*> handle(n + 1, nullptr);
-    vector<char> done(n + 1, 0);
-    handle[s] = hh.insert(s, 0);
-
-    while (!hh.empty()) {
-        int u = hh.extract_min().second;
-        handle[u] = nullptr;
-        done[u] = 1;
-        ctr.pops++;
-
-        if (u == t) break;
-
-        for (int i = adj.offset[u]; i < adj.offset[u + 1]; ++i) {
-            int v = adj.to[i];
-            if (done[v]) continue;
-            if (noi_long(u, v, adj.weight[i], dist, parent, ctr)) {
-                if (handle[v] == nullptr)
-                    handle[v] = hh.insert(v, dist[v]);
-                else
-                    handle[v] = hh.decrease_key(handle[v], dist[v]);
-            }
-        }
-    }
 }
 
 // ===========================================================================

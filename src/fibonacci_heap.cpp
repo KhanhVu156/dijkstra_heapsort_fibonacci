@@ -1,44 +1,14 @@
 #include "fibonacci_heap.h"
 
+#include <stdexcept>
+
 // ===========================================================================
 // KHỞI TẠO VÀ HỦY
 // ===========================================================================
 FibonacciHeap::FibonacciHeap() : min_node(nullptr), num_nodes(0) {}
 
-// Tư duy: Cần giải phóng toàn bộ bộ nhớ để tránh memory leak. Dùng một mảng
-// vector làm hàng đợi để duyệt qua toàn bộ các node trong cây và giải phóng.
-FibonacciHeap::~FibonacciHeap() {
-    if (min_node == nullptr) return;
-
-    std::vector<FibNode*> nodes_to_delete;
-    std::vector<FibNode*> current_level;
-
-    // Bắt đầu từ root list
-    FibNode* start = min_node;
-    FibNode* curr = start;
-    do {
-        nodes_to_delete.push_back(curr);
-        if (curr->child) current_level.push_back(curr->child);
-        curr = curr->right;
-    } while (curr != start);
-
-    // Duyệt qua các cấp con
-    while (!current_level.empty()) {
-        FibNode* child_start = current_level.back();
-        current_level.pop_back();
-
-        FibNode* c_curr = child_start;
-        do {
-            nodes_to_delete.push_back(c_curr);
-            if (c_curr->child) current_level.push_back(c_curr->child);
-            c_curr = c_curr->right;
-        } while (c_curr != child_start);
-    }
-
-    for (FibNode* node : nodes_to_delete) {
-        delete node;
-    }
-}
+// Bộ nhớ của mọi node thuộc về pool và được trả lại khi pool bị huỷ, nên
+// không cần destructor duyệt cây như phiên bản dùng new/delete.
 
 bool FibonacciHeap::empty() const { return min_node == nullptr; }
 
@@ -46,7 +16,7 @@ bool FibonacciHeap::empty() const { return min_node == nullptr; }
 // CÁC THAO TÁC CƠ BẢN (INSERT, FIND_MIN)
 // ===========================================================================
 FibNode* FibonacciHeap::insert(int vertex, int key) {
-    FibNode* node = new FibNode(vertex, key);
+    FibNode* node = pool.create(vertex, key);
 
     if (min_node == nullptr) {
         min_node = node;
@@ -70,45 +40,47 @@ FibNode* FibonacciHeap::find_min() const { return min_node; }
 // ===========================================================================
 // EXTRACT_MIN (LẤY VÀ XÓA NODE NHỎ NHẤT)
 // ===========================================================================
-FibNode* FibonacciHeap::extract_min() {
+std::pair<int, int> FibonacciHeap::extract_min() {
     FibNode* z = min_node;
-    if (z != nullptr) {
-        // Đưa tất cả các con của z vào root list
-        if (z->child != nullptr) {
-            FibNode* child = z->child;
-            FibNode* curr = child;
-            do {
-                curr->parent = nullptr;
-                curr = curr->right;
-            } while (curr != child);
+    if (z == nullptr)
+        throw std::out_of_range("FibonacciHeap: extract_min tren heap rong");
 
-            // Nối danh sách con vào root list (ngay sau z).
-            // LƯU Ý: phải đọc last_child TRƯỚC khi ghi đè child->left, nếu
-            // không last_child sẽ chính là z và toàn bộ danh sách con bị mất
-            // khỏi root list (lỗi use-after-free / mất đỉnh ở phiên bản cũ).
-            FibNode* z_right = z->right;
-            FibNode* last_child = child->left;
-            z->right = child;
-            child->left = z;
-            last_child->right = z_right;
-            z_right->left = last_child;
-            z->child = nullptr;
-            z->degree = 0;
-        }
+    // Đưa tất cả các con của z vào root list
+    if (z->child != nullptr) {
+        FibNode* child = z->child;
+        FibNode* curr = child;
+        do {
+            curr->parent = nullptr;
+            curr = curr->right;
+        } while (curr != child);
 
-        // Xóa z khỏi root list
-        z->left->right = z->right;
-        z->right->left = z->left;
-
-        if (z == z->right) {
-            min_node = nullptr;
-        } else {
-            min_node = z->right;
-            consolidate();  // Gộp các cây có cùng bậc
-        }
-        num_nodes--;
+        // Nối danh sách con vào root list (ngay sau z).
+        // LƯU Ý: phải đọc last_child TRƯỚC khi ghi đè child->left, nếu
+        // không last_child sẽ chính là z và toàn bộ danh sách con bị mất
+        // khỏi root list (lỗi use-after-free ở phiên bản cũ).
+        FibNode* z_right = z->right;
+        FibNode* last_child = child->left;
+        z->right = child;
+        child->left = z;
+        last_child->right = z_right;
+        z_right->left = last_child;
     }
-    return z;  // Trả về node đã extract để caller xử lý (và delete)
+
+    // Xóa z khỏi root list
+    z->left->right = z->right;
+    z->right->left = z->left;
+
+    if (z == z->right) {
+        min_node = nullptr;
+    } else {
+        min_node = z->right;
+        consolidate();  // Gộp các cây có cùng bậc
+    }
+    num_nodes--;
+
+    std::pair<int, int> result{z->key, z->vertex};
+    pool.destroy(z);
+    return result;
 }
 
 // ===========================================================================
@@ -119,11 +91,13 @@ FibNode* FibonacciHeap::extract_min() {
 void FibonacciHeap::consolidate() {
     // Kích thước tối đa của mảng A là log_phi(n). Với n là số nguyên 64-bit,
     // bậc tối đa không vượt quá 64.
-    int max_degree = 64;
-    std::vector<FibNode*> A(max_degree, nullptr);
+    const int max_degree = 64;
+    if (degree_table.empty()) degree_table.assign(max_degree, nullptr);
+    std::vector<FibNode*>& A = degree_table;  // luôn toàn nullptr khi vào
 
-    // Thu thập tất cả các node trong root list vào một vector tạm
-    std::vector<FibNode*> root_nodes;
+    // Thu thập tất cả các node trong root list (buffer tái sử dụng)
+    std::vector<FibNode*>& root_nodes = root_buffer;
+    root_nodes.clear();
     FibNode* start = min_node;
     FibNode* curr = start;
     do {
@@ -167,6 +141,7 @@ void FibonacciHeap::consolidate() {
                     min_node = A[i];
                 }
             }
+            A[i] = nullptr;
         }
     }
 }
@@ -200,10 +175,10 @@ void FibonacciHeap::link(FibNode* y, FibNode* x) {
 // Tư duy: Cập nhật key mới, nếu vi phạm tính chất Min-Heap (lớn hơn cha) thì
 // cắt (cut) khỏi cha và đưa về root list. Độ phức tạp O(1) amortized.
 // ===========================================================================
-void FibonacciHeap::decrease_key(FibNode* x, int new_key) {
+FibNode* FibonacciHeap::decrease_key(FibNode* x, int new_key) {
     if (new_key > x->key) {
         // Không hợp lệ trong decrease_key
-        return;
+        return x;
     }
     x->key = new_key;
     FibNode* y = x->parent;
@@ -214,6 +189,7 @@ void FibonacciHeap::decrease_key(FibNode* x, int new_key) {
     if (x->key < min_node->key) {
         min_node = x;
     }
+    return x;
 }
 
 // ===========================================================================

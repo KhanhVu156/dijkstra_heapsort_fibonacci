@@ -5,20 +5,7 @@
 // ===========================================================================
 // TRIỂN KHAI PAIRING HEAP
 // ===========================================================================
-PairingHeap::PairingHeap() : root(nullptr) {}
-
-PairingHeap::~PairingHeap() {
-    if (!root) return;
-    std::vector<PairingNode*> stack;
-    stack.push_back(root);
-    while (!stack.empty()) {
-        PairingNode* curr = stack.back();
-        stack.pop_back();
-        if (curr->child) stack.push_back(curr->child);
-        if (curr->sibling) stack.push_back(curr->sibling);
-        delete curr;
-    }
-}
+PairingHeap::PairingHeap() : root(nullptr), count(0) {}
 
 bool PairingHeap::empty() const { return root == nullptr; }
 
@@ -34,21 +21,22 @@ PairingNode* PairingHeap::merge(PairingNode* a, PairingNode* b) {
 }
 
 PairingNode* PairingHeap::insert(int vertex, int key) {
-    PairingNode* node = new PairingNode(vertex, key);
+    PairingNode* node = pool.create(vertex, key);
     root = merge(root, node);
+    count++;
     return node;
 }
 
 PairingNode* PairingHeap::find_min() const { return root; }
 
-PairingNode* PairingHeap::extract_min() {
-    if (!root) return nullptr;
+std::pair<int, int> PairingHeap::extract_min() {
+    if (!root) throw std::out_of_range("PairingHeap: extract_min tren heap rong");
     PairingNode* min_node = root;
 
-    // Two-pass merge
-    std::vector<PairingNode*> pairs;
-    PairingNode* curr = root->child;
-    while (curr) {
+    // Tách danh sách con (buffer tái sử dụng, không cấp phát mỗi lần pop)
+    std::vector<PairingNode*>& pairs = pair_buffer;
+    pairs.clear();
+    for (PairingNode* curr = root->child; curr;) {
         PairingNode* next = curr->sibling;
         curr->sibling = nullptr;
         curr->prev = nullptr;
@@ -56,32 +44,27 @@ PairingNode* PairingHeap::extract_min() {
         curr = next;
     }
 
-    // Pass 1: ghép từng cặp từ trái sang phải
-    std::vector<PairingNode*> merged;
-    merged.reserve(pairs.size() / 2 + 1);
+    // Pass 1: ghép từng cặp từ trái sang phải (ghi kết quả vào nửa đầu)
+    size_t m = 0;
     for (size_t i = 0; i < pairs.size(); i += 2) {
-        if (i + 1 < pairs.size())
-            merged.push_back(merge(pairs[i], pairs[i + 1]));
-        else
-            merged.push_back(pairs[i]);
+        pairs[m++] = (i + 1 < pairs.size()) ? merge(pairs[i], pairs[i + 1])
+                                            : pairs[i];
     }
 
     // Pass 2: ghép từ phải sang trái
     root = nullptr;
-    for (int i = (int)merged.size() - 1; i >= 0; --i) {
-        root = merge(root, merged[i]);
-    }
+    for (size_t i = m; i-- > 0;) root = merge(root, pairs[i]);
 
-    min_node->child = nullptr;
-    min_node->sibling = nullptr;
-    min_node->prev = nullptr;
-    return min_node;
+    count--;
+    std::pair<int, int> result{min_node->key, min_node->vertex};
+    pool.destroy(min_node);
+    return result;
 }
 
-void PairingHeap::decrease_key(PairingNode* x, int new_key) {
-    if (new_key > x->key) return;
+PairingNode* PairingHeap::decrease_key(PairingNode* x, int new_key) {
+    if (new_key > x->key) return x;
     x->key = new_key;
-    if (x == root) return;
+    if (x == root) return x;
 
     // Cắt cây con gốc x khỏi cha
     if (x->prev) {
@@ -98,6 +81,7 @@ void PairingHeap::decrease_key(PairingNode* x, int new_key) {
     x->sibling = nullptr;
 
     root = merge(root, x);
+    return x;
 }
 
 // ===========================================================================
@@ -166,8 +150,7 @@ bool HollowHeap::empty() const { return root == nullptr; }
 int HollowHeap::size() const { return count; }
 
 HollowNode* HollowHeap::make_node(int vertex, int key) {
-    pool.emplace_back(vertex, key);
-    return &pool.back();  // std::deque không làm mất hiệu lực con trỏ khi push
+    return pool.create(vertex, key);
 }
 
 void HollowHeap::add_child(HollowNode* parent, HollowNode* c) {
@@ -272,9 +255,8 @@ std::pair<int, int> HollowHeap::extract_min() {
                 ranked_links(u, max_rank);
             }
         }
-        // x bị "huỷ": bộ nhớ thuộc pool, giải phóng ở destructor
-        x->child = nullptr;
-        x->next = nullptr;
+        // x bị huỷ: không còn cha nào trỏ tới x -> trả về pool để tái dùng
+        pool.destroy(x);
     }
     unranked_links(max_rank);
     return result;
@@ -283,30 +265,14 @@ std::pair<int, int> HollowHeap::extract_min() {
 // ===========================================================================
 // TRIỂN KHAI RELAXED HEAP (liên kết theo rank, cắt O(1))
 // ===========================================================================
-RelaxedHeap::RelaxedHeap() : min_node(nullptr) {}
-
-RelaxedHeap::~RelaxedHeap() {
-    for (auto r : roots) destroy(r);
-}
-
-void RelaxedHeap::destroy(RelaxedNode* n) {
-    if (!n) return;
-    std::vector<RelaxedNode*> stack;
-    stack.push_back(n);
-    while (!stack.empty()) {
-        RelaxedNode* curr = stack.back();
-        stack.pop_back();
-        for (RelaxedNode* c = curr->left_child; c; c = c->right_sibling)
-            stack.push_back(c);
-        delete curr;
-    }
-}
+RelaxedHeap::RelaxedHeap() : min_node(nullptr), count(0) {}
 
 bool RelaxedHeap::empty() const { return min_node == nullptr; }
 
 RelaxedNode* RelaxedHeap::insert(int vertex, int key) {
-    RelaxedNode* node = new RelaxedNode(vertex, key);
+    RelaxedNode* node = pool.create(vertex, key);
     roots.push_back(node);
+    count++;
     if (!min_node || node->key < min_node->key) min_node = node;
     return node;
 }
@@ -323,7 +289,7 @@ void RelaxedHeap::link(RelaxedNode* y, RelaxedNode* x) {
 }
 
 void RelaxedHeap::consolidate() {
-    std::vector<RelaxedNode*> table;
+    std::vector<RelaxedNode*>& table = rank_table;  // toàn nullptr khi vào
     for (RelaxedNode* x : roots) {
         while (true) {
             if (x->rank >= (int)table.size()) table.resize(x->rank + 1, nullptr);
@@ -338,15 +304,16 @@ void RelaxedHeap::consolidate() {
     }
     roots.clear();
     min_node = nullptr;
-    for (RelaxedNode* r : table) {
+    for (RelaxedNode*& r : table) {
         if (!r) continue;
         roots.push_back(r);
         if (!min_node || r->key < min_node->key) min_node = r;
+        r = nullptr;
     }
 }
 
-RelaxedNode* RelaxedHeap::extract_min() {
-    if (!min_node) return nullptr;
+std::pair<int, int> RelaxedHeap::extract_min() {
+    if (!min_node) throw std::out_of_range("RelaxedHeap: extract_min tren heap rong");
     RelaxedNode* res = min_node;
 
     // Loại min_node khỏi danh sách gốc (swap-pop, O(số gốc))
@@ -368,18 +335,18 @@ RelaxedNode* RelaxedHeap::extract_min() {
         roots.push_back(child);
         child = next;
     }
-    res->left_child = nullptr;
-    res->rank = 0;
-
     if (roots.empty())
         min_node = nullptr;
     else
         consolidate();
-    return res;
+    count--;
+    std::pair<int, int> result{res->key, res->vertex};
+    pool.destroy(res);
+    return result;
 }
 
-void RelaxedHeap::decrease_key(RelaxedNode* x, int new_key) {
-    if (new_key > x->key) return;
+RelaxedNode* RelaxedHeap::decrease_key(RelaxedNode* x, int new_key) {
+    if (new_key > x->key) return x;
     x->key = new_key;
 
     RelaxedNode* p = x->parent;
@@ -398,4 +365,5 @@ void RelaxedHeap::decrease_key(RelaxedNode* x, int new_key) {
     }
 
     if (x->key < min_node->key) min_node = x;
+    return x;
 }
