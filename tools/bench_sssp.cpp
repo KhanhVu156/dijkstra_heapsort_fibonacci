@@ -248,19 +248,23 @@ struct CountingBinaryPQ {
 struct DialPQ {
     static int32_t C;  // đặt trong main trước khi tạo
     vector<vector<pair<int, int>>> b;
+    vector<uint32_t> used;  // thùng đã nhận phần tử từ lần clear() trước
     size_t cur = 0, cnt = 0;
     bool fresh = true;  // chỉ đặt cur theo khoá đầu tiên ngay sau clear();
                         // khi rỗng giữa truy vấn, cur vẫn là thùng của khoá vừa pop
     DialPQ() : b((size_t)C + 1) {}
+    // Chỉ dọn các thùng đã dùng: O(số lần push) thay vì O(C) mỗi truy vấn.
     void clear() {
-        if (cnt)
-            for (auto& x : b) x.clear();
+        for (uint32_t i : used) b[i].clear();
+        used.clear();
         cnt = 0, fresh = true;
     }
     bool empty() const { return cnt == 0; }
     void push(int k, int v) {
         if (fresh) cur = (size_t)k % b.size(), fresh = false;
-        b[(size_t)k % b.size()].emplace_back(k, v);
+        auto& bk = b[(size_t)k % b.size()];
+        if (bk.empty()) used.push_back((uint32_t)((size_t)k % b.size()));
+        bk.emplace_back(k, v);
         ++cnt;
     }
     pair<int, int> pop() {
@@ -303,8 +307,13 @@ struct LapqPQ {
 };
 
 // Các khoá được chèn trong một lần Dijkstra lazy đầy đủ từ s (dữ liệu huấn luyện).
-static vector<int> collect_keys(const DiGraph& g, int32_t s) {
+// Nếu cutoff_limit > 0: *d_limit = khoảng cách của đỉnh được chốt thứ cutoff_limit
+// (INT_MAX nếu không đủ đỉnh).
+static vector<int> collect_keys(const DiGraph& g, int32_t s, int64_t cutoff_limit = 0,
+                                int* d_limit = nullptr) {
     vector<int> dist(g.n, INT_MAX), keys;
+    int64_t nsettled = 0;
+    if (d_limit) *d_limit = INT_MAX;
     DaryHeap<4> pq;
     dist[s] = 0;
     pq.push(0, s);
@@ -313,6 +322,7 @@ static vector<int> collect_keys(const DiGraph& g, int32_t s) {
         auto kv = pq.pop();
         int d = kv.first, u = kv.second;
         if (d > dist[u]) continue;
+        if (d_limit && ++nsettled == cutoff_limit) *d_limit = d;
         for (int64_t i = g.offset[u]; i < g.offset[u + 1]; ++i) {
             int32_t v = g.head[i];
             int64_t nd = (int64_t)d + g.weight[i];
@@ -507,11 +517,33 @@ int main(int argc, char** argv) {
         cerr << "lapq: huan luyen tu nguon " << shat << ", |D^|=" << keys.size() << "\n";
         g_lapq.bsearch = make_unique<lapq::Predictor>(keys, lapq::Predictor::BSEARCH);
         g_lapq.cdf = make_unique<lapq::Predictor>(move(keys), lapq::Predictor::CDF);
-        if (selected("lapq_oracle"))
-            for (int32_t s : sources)
-                if (!g_lapq.oracle.count(s))
-                    g_lapq.oracle[s] = make_unique<lapq::Predictor>(collect_keys(g, s),
+        if (selected("lapq_oracle")) {
+            // Workload local: truy vấn dừng sau khi chốt `limit` đỉnh, nên mọi khoá
+            // được chèn đều <= d_L + maxw (d_L = khoảng cách đỉnh chốt thứ limit).
+            // Chỉ giữ các khoá huấn luyện <= ngưỡng đó; R̂ của mọi khoá được hỏi
+            // và domain không đổi (tránh OOM khi n lớn và nhiều truy vấn).
+            int32_t maxw = 0;
+            for (int32_t x : g.weight) maxw = max(maxw, x);
+            for (int32_t s : sources) {
+                if (g_lapq.oracle.count(s)) continue;
+                int dl = INT_MAX;
+                bool cut = limit != INT64_MAX;
+                vector<int> keys = collect_keys(g, s, cut ? limit : 0, cut ? &dl : nullptr);
+                size_t full = keys.size();
+                if (cut && dl != INT_MAX) {
+                    int64_t K = (int64_t)dl + maxw;
+                    if (K < INT_MAX)
+                        keys.erase(remove_if(keys.begin(), keys.end(),
+                                             [K](int k) { return (int64_t)k > K; }),
+                                   keys.end());
+                    g_lapq.oracle[s] = make_unique<lapq::Predictor>(move(keys),
+                                                                    lapq::Predictor::BSEARCH, full);
+                } else {
+                    g_lapq.oracle[s] = make_unique<lapq::Predictor>(move(keys),
                                                                     lapq::Predictor::BSEARCH);
+                }
+            }
+        }
     }
 
     Workspace w(g.n);

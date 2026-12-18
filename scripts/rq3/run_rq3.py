@@ -66,13 +66,22 @@ def main():
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--no-pin", action="store_true")
+    ap.add_argument("--resume", action="store_true",
+                    help="giu bench.csv cu, bo qua cac lan chay da co ket qua")
     args = ap.parse_args()
     pin = not args.no_pin and shutil.which("taskset") is not None
     if not os.path.isfile(EXE):
         sys.exit(f"Khong thay {EXE}")
     os.makedirs(OUT, exist_ok=True)
-    if os.path.exists(os.path.join(OUT, "bench.csv")):
-        os.remove(os.path.join(OUT, "bench.csv"))
+    csv_path = os.path.join(OUT, "bench.csv")
+    done = set()
+    if args.resume and os.path.exists(csv_path):
+        import csv
+        with open(csv_path, newline="") as f:
+            done = {(r["graph"], r["weights"], r["workload"], r["settle"]) for r in csv.DictReader(f)}
+        print(f"[resume] da co {len(done)} cau hinh")
+    elif os.path.exists(csv_path):
+        os.remove(csv_path)
     graphs = GRAPHS[:1] if args.quick else GRAPHS
     scale = 10 if args.quick else 1
     common = ["--reps", str(args.reps), "--seed", "1", "--outdir", OUT]
@@ -83,6 +92,10 @@ def main():
         for wname, wargs in weight_list:
             for wl, settle, q in WORKLOADS:
                 q = max(1, q // scale)
+                wlabel = wargs[wargs.index("--weights-label") + 1]
+                if (label, wlabel, wl, str(settle)) in done:
+                    print(f"[da co] {label}/{wname}/{wl}{settle or ''}")
+                    continue
                 extra = ["--workload", wl, "--queries", str(q)] + (["--settle", str(settle)] if wl == "local" else [])
                 heaps = HEAPS if wname == "real" else HEAPS.replace("dial,", "")  # Dial: C quá lớn
                 run([EXE, *load, *wargs, "--name", label, "--family", family, *extra, *common,

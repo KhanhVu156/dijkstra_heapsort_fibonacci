@@ -11,3 +11,6 @@ __pycache__/
 .idea/
 figs/
 data/
+
+# log chay benchmark
+results/*_run.log

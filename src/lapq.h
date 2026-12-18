@@ -103,11 +103,16 @@ class Predictor {
    public:
     enum Kind { BSEARCH, CDF };
 
-    Predictor(std::vector<int> keys, Kind kind) : kind_(kind) {
-        if (keys.empty()) keys.push_back(0);
+    // full_size > 0 (chỉ BSEARCH): keys là phần đầu đã cắt của một tập D̂ có
+    // full_size phần tử — mọi khoá bị bỏ đều lớn hơn mọi khoá sẽ được hỏi, nên
+    // R̂(d) và domain() giữ nguyên như khi dùng D̂ đầy đủ (tiết kiệm bộ nhớ).
+    Predictor(std::vector<int> keys, Kind kind, size_t full_size = 0) : kind_(kind) {
+        if (full_size && kind != BSEARCH) throw std::logic_error("Predictor: cat chi cho BSEARCH");
+        if (keys.empty() && !full_size) keys.push_back(0);
         std::sort(keys.begin(), keys.end());
         sorted_ = std::move(keys);
-        domain_ = sorted_.size() + 1;
+        sorted_.shrink_to_fit();
+        domain_ = (full_size ? full_size : sorted_.size()) + 1;
         if (kind_ == CDF) {
             int64_t maxk = std::max(sorted_.back(), 1);
             nb_ = sorted_.size();
@@ -161,10 +166,14 @@ class LearnedPQ {
     void set_predictor(const Predictor* p) {
         if (!empty()) throw std::logic_error("LearnedPQ: doi predictor khi con phan tu");
         pred_ = p;
-        if (p && p->domain() != domain_) {
-            domain_ = p->domain();
-            tree_.init(domain_);
-            slot_head_.assign(domain_, nullptr);
+        if (!p) return;
+        domain_ = p->domain();
+        // clear() gỡ mọi slot nên tree_/slot_head_ luôn trống giữa các truy vấn:
+        // chỉ cấp phát lại khi cần lớn hơn (không trả O(domain) mỗi truy vấn).
+        if (domain_ > capacity_) {
+            capacity_ = domain_;
+            tree_.init(capacity_);
+            slot_head_.assign(capacity_, nullptr);
         }
     }
 
@@ -396,7 +405,7 @@ class LearnedPQ {
     // T
     BitTree tree_;
     std::vector<Node*> slot_head_;
-    size_t domain_ = 0;
+    size_t domain_ = 0, capacity_ = 0;
     // bộ nhớ
     Node* free_[MAXH + 1] = {};
     std::vector<char*> chunks_;
